@@ -11,4 +11,43 @@
 *   **Бэкенд:** Python 3.10+, Flask (создание API и рендеринг страниц).
 *   **Фронтенд:** HTML5, Vanilla JavaScript (Fetch API), CSS3.
 *   **Шаблонизатор:** Jinja2 (встроен во Flask).
-*   **Хранение данных:** JSON-файлы (на этапе прототипа). В планах — переход на SQLite.
+*   **База данных:** SQLite + SQLAlchemy (ORM). 
+*   **Хранение данных:** Основные данные (заказы, машины, координаты, маршруты, логи) хранятся в базе данных SQLite (`instance/logistics.db`). При первом запуске БД автоматически заполняется тестовыми данными из JSON-файлов (функция `init_db()`). Дальнейшая работа происходит только с БД.
+
+## Инструкция по запуску
+
+Для запуска вам понадобится установленный Python (версия 3.8 или выше).
+
+1. **Клонируйте репозиторий:**
+
+```bash
+git clone https://github.com/FelNex1/Logistica.git
+cd Logistica
+```
+
+2. **(Рекомендуется) Создайте и активируйте виртуальное окружение:**
+
+   **Windows:**
+
+```bash
+python -m venv venv
+venv\Scripts\activate
+```
+   **Mac/Linux:**
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+```
+
+3. **Установите зависимости:**
+
+```bash
+pip install flask flask-sqlalchemy
+```
+
+4. **Запустите сервер:**
+
+```bash
+python app.py
+``````

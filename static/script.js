@@ -136,34 +136,95 @@ function loadLatestPlan() {
         })
         .catch(err => console.error("Ошибка загрузки последнего плана:", err));
 }
+function showHistory() {
+    const historyDiv = document.getElementById('history-result');
+    historyDiv.innerHTML = 'Загрузка истории...';
 
+    fetch('/api/history')
+        .then(response => response.json())
+        .then(data => {
+            if (data.length === 0) {
+                historyDiv.innerHTML = '<p>История пуста.</p>';
+                return;
+            }
+
+            let html = '<h3>История запросов (последние 10)</h3>';
+            html += '<table style="width:100%; background:#fff; border-collapse: collapse;">';
+            html += '<tr><th>ID</th><th>Действие</th><th>Время</th><th>Данные (JSON)</th></tr>';
+            
+            // Показываем только 10 последних, чтобы не перегружать экран
+            data.slice(0, 10).forEach(log => {
+                // Обрезаем длинный JSON, чтобы он влез в таблицу
+                let payloadText = log.payload.length > 50 ? log.payload.substring(0, 50) + '...' : log.payload;
+                
+                html += `<tr>
+                    <td>${log.id}</td>
+                    <td>${log.action_type}</td>
+                    <td>${log.timestamp}</td>
+                    <td><code style="font-size:12px; color:#666;">${payloadText}</code></td>
+                </tr>`;
+            });
+            html += '</table>';
+            historyDiv.innerHTML = html;
+        });
+}
 // Функция: расчет нового плана (вызывается по кнопке)
 function calculatePlan() {
     const planDiv = document.getElementById('plan-result');
-    if (!planDiv) return;
-
+    const unassignedDiv = document.getElementById('unassigned-result');
+    
     planDiv.innerHTML = 'Расчет маршрутов...';
+    unassignedDiv.innerHTML = '';
 
     fetch('/api/plan', { method: 'POST' })
         .then(response => response.json())
         .then(data => {
-            if (data.status === 'success') {
-                renderPlan(data);
-            } else {
-                planDiv.innerHTML = `<div class="error">Ошибка: ${data.message}</div>`;
+            // 1. Отрисовка плана
+            let html = '<h3>План по автомобилям</h3>';
+            data.plan.forEach(vehicle => {
+                html += `<div style="margin-bottom: 20px; border: 1px solid #ccc; padding: 10px;">
+                            <h4>${vehicle.vehicle_name} [${vehicle.license_plate}]</h4>
+                            <table style="width:100%; margin-bottom: 10px;">
+                                <tr><th>Откуда</th><th>Куда</th><th>Расстояние</th></tr>`;
+                vehicle.route_details.forEach(seg => {
+                    html += `<tr><td>${seg.from}</td><td>${seg.to}</td><td>${seg.distance} км</td></tr>`;
+                });
+                html += `</table><strong>Общий пробег: ${vehicle.total_km} км</strong></div>`;
+            });
+            planDiv.innerHTML = html;
+
+            // 2. Отрисовка нераспределенных заказов
+            if (data.unassigned && data.unassigned.length > 0) {
+                let unassignedHtml = `<div style="background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; padding: 15px; border-radius: 5px;">
+                                      <h4>Не удалось распределить заказы:</h4><ul>`;
+                data.unassigned.forEach(item => {
+                    unassignedHtml += `<li><strong>Заказ #${item.order_id}:</strong> ${item.reason}</li>`;
+                });
+                unassignedHtml += `</ul></div>`;
+                unassignedDiv.innerHTML = unassignedHtml;
             }
-        })
-        .catch(err => {
-            planDiv.innerHTML = '<div class="error">Ошибка соединения с сервером</div>';
         });
 }
 
 // --- ДОБАВЛЕНИЕ ЗАКАЗА ---
 function submitOrder() {
+    const startTime = document.getElementById('o-time-start').value;
+    const endTime = document.getElementById('o-time-end').value;
+
+    if(!startTime || !endTime){
+        alart("Пожалуйста, укажите время доставки.");
+        return;
+    }
+
+    if(startTime >= endTime){
+        alart("Время окончания должно быть позже времени начала!");
+        return;
+    }
+
     const data = {
         pickup: document.getElementById('o-pickup').value,
         delivery: document.getElementById('o-delivery').value,
-        time: document.getElementById('o-time').value,
+        time: `${startTime}-${endTime}`,
         weight: parseInt(document.getElementById('o-weight').value)
     };
 
@@ -181,7 +242,19 @@ function submitOrder() {
         }
     });
 }
-
+function deleteOrder(id) {
+    if (confirm('Вы уверены, что хотите удалить этот заказ?')) {
+        fetch(`/api/orders/${id}`, { method: 'DELETE' })
+            .then(response => response.json())
+            .then(data => {
+                if (data.status === 'success') {
+                    window.location.reload(); // Обновляем страницу
+                } else {
+                    alert('Ошибка: ' + data.message);
+                }
+            });
+    }
+}
 // --- ДОБАВЛЕНИЕ МАШИНЫ ---
 function submitVehicle() {
     const data = {
