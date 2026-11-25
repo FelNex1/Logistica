@@ -206,9 +206,9 @@ def get_coordinates():
 
 @app.route('/api/coordinates', methods=['POST'])
 def save_coordinates():
-    """Сохраняет измененные координаты в БД с проверкой ограничений и удалением лишних."""
     data = request.json
     points_data = data.get('points', {})
+    settings = data.get('settings', {})
     
     # 1. Валидация
     for name, coords in points_data.items():
@@ -342,7 +342,7 @@ def api_validate():
     else:
         return jsonify({"status": "success", "message": "Все данные корректны!"})
 
-app.route('/api/plan', methods=['POST'])
+@app.route('/api/plan', methods=['POST'])
 def api_plan():
     job = ProcessingJob(status='processing')
     db.session.add(job)
@@ -358,7 +358,6 @@ def api_plan():
         shift_start_str = settings.get('shift_start', '08:00')
         shift_end_str = settings.get('shift_end', '20:00')
         
-        # Переводим время смены в минуты для удобства
         def time_to_minutes(t_str):
             h, m = map(int, t_str.split(':'))
             return h * 60 + m
@@ -366,6 +365,7 @@ def api_plan():
         shift_start_min = time_to_minutes(shift_start_str)
         shift_end_min = time_to_minutes(shift_end_str)
         
+        # Инициализируем машины
         vehicle_routes = {
             v.id: {
                 "name": v.name, 
@@ -373,63 +373,66 @@ def api_plan():
                 "capacity": v.capacity, 
                 "orders": [], 
                 "total_weight": 0,
-                "current_time": shift_start_min # Текущее время машины
+                "current_time": shift_start_min,
+                "delivery_points": [] # Сюда собираем точки доставки
             } for v in vehicles
         }
         
-        unassigned = [] # Список нераспределенных заказов
+        unassigned = []
         
+        # --- НОВАЯ ЛОГИКА: Группировка и дробление ---
+        # Сначала сгруппируем заказы по точкам доставки, чтобы машина ехала в одну точку один раз
+        grouped_orders = {}
         for order in orders:
-            assigned = False
-            reason = "Нет подходящей машины по грузоподъемности."
-            
-            # Пробуем посадить заказ в каждую машину
-            for v_id, v_info in vehicle_routes.items():
-                # 1. Проверка веса
-                if v_info['total_weight'] + order.cargo_weight > v_info['capacity']:
-                    continue # Не влезает по весу, идем к следующей машине
+            point = order.delivery_point
+            if point not in grouped_orders:
+                grouped_orders[point] = []
+            grouped_orders[point].append(order)
+
+        # Теперь распределяем
+        for point_name, point_orders in grouped_orders.items():
+            for order in point_orders:
+                remaining_weight = order.cargo_weight
                 
-                # 2. Проверка времени
-                # Парсим время окна заказа (например, "9.00-12.00")
-                try:
-                    window_parts = order.time_window.replace('.', ':').split('-')
-                    order_start_min = time_to_minutes(window_parts[0].strip())
-                    order_end_min = time_to_minutes(window_parts[1].strip())
-                except:
-                    # Если время кривое (например, "9.00"), ставим дефолт
-                    order_start_min = shift_start_min
-                    order_end_min = shift_end_min
+                # Пытаемся распределить вес заказа по машинам (дробление)
+                while remaining_weight > 0:
+                    assigned = False
+                    
+                    # Ищем машину, у которой есть свободное место
+                    for v_id, v_info in vehicle_routes.items():
+                        free_space = v_info['capacity'] - v_info['total_weight']
+                        if free_space > 0:
+                            # Сколько можем взять?
+                            take_weight = min(remaining_weight, free_space)
+                            
+                            # Добавляем заказ (или его часть) в машину
+                            v_info['orders'].append({"order_id": order.id, "weight_taken": take_weight})
+                            v_info['total_weight'] += take_weight
+                            remaining_weight -= take_weight
+                            
+                            # Если машина едет в эту точку впервые, добавляем её в маршрут
+                            if point_name not in v_info['delivery_points']:
+                                v_info['delivery_points'].append(point_name)
+                            
+                            assigned = True
+                            break # Переходим к следующему куску веса или заказу
+                            
+                    if not assigned:
+                        # Если ни одна машина не может взять даже часть, значит, места нет вообще
+                        unassigned.append({
+                            "order_id": order.id,
+                            "reason": f"Не хватает свободного места в машинах для оставшихся {remaining_weight} кг."
+                        })
+                        break
 
-                # Машина должна успеть приехать до конца окна
-                # (Упрощенно считаем, что машина едет сразу)
-                if v_info['current_time'] > order_end_min:
-                    reason = f"Машина {v_info['name']} не успевает к временному окну {order.time_window}."
-                    continue 
-
-                # Если всё ок, назначаем заказ
-                v_info['orders'].append(order)
-                v_info['total_weight'] += order.cargo_weight
-                # Обновляем время машины (упрощенно: +30 минут на погрузку/разгрузку)
-                v_info['current_time'] = max(v_info['current_time'], order_start_min) + 30
-                assigned = True
-                break
-            
-            if not assigned:
-                unassigned.append({
-                    "order_id": order.id,
-                    "reason": reason
-                })
-        
-        # Формируем результат для маршрутов (как и было)
+        # --- Формируем результат ---
         result = []
         for v_id, v_info in vehicle_routes.items():
             if not v_info['orders']:
                 continue
                 
-            route_stops = ["склад"]
-            for o in v_info['orders']:
-                route_stops.append(o.delivery_point)
-            route_stops.append("склад")
+            # Строим маршрут: Склад -> Уникальные точки доставки -> Склад
+            route_stops = ["склад"] + v_info['delivery_points'] + ["склад"]
             
             route_details = []
             total_km = 0
@@ -443,6 +446,7 @@ def api_plan():
                     total_km += dist
                     route_details.append({"from": p1_name, "to": p2_name, "distance": dist})
             
+            # Сохраняем маршрут в БД (как и раньше)
             new_route = Route(vehicle_id=v_id, total_distance=total_km, job_id=job.id)
             db.session.add(new_route)
             db.session.flush()

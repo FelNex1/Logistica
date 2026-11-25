@@ -208,24 +208,41 @@ function calculatePlan() {
 
 // --- ДОБАВЛЕНИЕ ЗАКАЗА ---
 function submitOrder() {
+    const pickup = document.getElementById('o-pickup').value.trim();
+    const delivery = document.getElementById('o-delivery').value.trim();
     const startTime = document.getElementById('o-time-start').value;
     const endTime = document.getElementById('o-time-end').value;
+    const weight = parseInt(document.getElementById('o-weight').value);
 
-    if(!startTime || !endTime){
-        alart("Пожалуйста, укажите время доставки.");
+    // 1. Проверка на пустые текстовые поля
+    if (!pickup || !delivery) {
+        alert("Ошибка: Заполните пункты загрузки и доставки!");
         return;
     }
 
-    if(startTime >= endTime){
-        alart("Время окончания должно быть позже времени начала!");
+    // 2. Проверка на наличие времени
+    if (!startTime || !endTime) {
+        alert("Ошибка: Укажите временное окно доставки (с и до)!");
+        return;
+    }
+
+    // 3. Проверка логики времени
+    if (startTime >= endTime) {
+        alert("Ошибка: Время окончания должно быть позже времени начала!");
+        return;
+    }
+
+    // 4. Проверка веса
+    if (isNaN(weight) || weight <= 0) {
+        alert("Ошибка: Вес груза должен быть положительным числом!");
         return;
     }
 
     const data = {
-        pickup: document.getElementById('o-pickup').value,
-        delivery: document.getElementById('o-delivery').value,
-        time: `${startTime}-${endTime}`,
-        weight: parseInt(document.getElementById('o-weight').value)
+        pickup: pickup,
+        delivery: delivery,
+        time: `${startTime}-${endTime}`, 
+        weight: weight
     };
 
     fetch('/api/orders', {
@@ -236,12 +253,18 @@ function submitOrder() {
     .then(response => response.json())
     .then(res => {
         if (res.status === 'success') {
-            window.location.reload(); // Перезагружаем страницу, чтобы увидеть новый заказ
+            window.location.reload();
         } else {
-            alert('Ошибка: ' + res.message);
+            alert('Ошибка сервера: ' + res.message);
         }
+    })
+    .catch(err => {
+        console.error(err);
+        alert('Ошибка при отправке данных на сервер');
     });
 }
+
+// --- УДАЛЕНИЕ ЗАКАЗА ---
 function deleteOrder(id) {
     if (confirm('Вы уверены, что хотите удалить этот заказ?')) {
         fetch(`/api/orders/${id}`, { method: 'DELETE' })
@@ -257,10 +280,32 @@ function deleteOrder(id) {
 }
 // --- ДОБАВЛЕНИЕ МАШИНЫ ---
 function submitVehicle() {
+    const name = document.getElementById('v-name').value.trim();
+    const plate = document.getElementById('v-plate').value.trim();
+    const capacity = parseInt(document.getElementById('v-capacity').value);
+
+    // 1. Проверка названия
+    if (!name) {
+        alert("Ошибка: Введите название автомобиля (например, Газель)!");
+        return;
+    }
+
+    // 2. Проверка госномера
+    if (!plate) {
+        alert("Ошибка: Введите государственный номер автомобиля!");
+        return;
+    }
+
+    // 3. Проверка грузоподъемности
+    if (isNaN(capacity) || capacity <= 0) {
+        alert("Ошибка: Грузоподъемность должна быть положительным числом!");
+        return;
+    }
+
     const data = {
-        name: document.getElementById('v-name').value,
-        license_plate: document.getElementById('v-plate').value,
-        capacity: parseInt(document.getElementById('v-capacity').value)
+        name: name,
+        license_plate: plate,
+        capacity: capacity
     };
 
     fetch('/api/vehicles', {
@@ -271,10 +316,14 @@ function submitVehicle() {
     .then(response => response.json())
     .then(res => {
         if (res.status === 'success') {
-            window.location.reload(); // Перезагружаем страницу, чтобы увидеть новую машину
+            window.location.reload();
         } else {
-            alert('Ошибка: ' + res.message);
+            alert('Ошибка сервера: ' + res.message);
         }
+    })
+    .catch(err => {
+        console.error(err);
+        alert('Ошибка при отправке данных на сервер');
     });
 }
 // --- ЛОГИКА ДЛЯ СТРАНИЦЫ КООРДИНАТ ---

@@ -39,6 +39,13 @@
         "pickup": "склад",
         "delivery": "C",
         "time": "09:30-15:00",
-        "weight": 3500
+        "weight": 3600
+    },
+    {
+        "id": 8,
+        "pickup": "склад",
+        "delivery": "B",
+        "time": "12:30-17:00",
+        "weight": 4000
     }
 ]
