@@ -22,5 +22,11 @@
         "name": "Фургон",
         "license_plate": "M555MM",
         "capacity": 3000
+    },
+    {
+        "id": 5,
+        "name": "Газель",
+        "license_plate": "A424BC",
+        "capacity": 2000
     }
 ]

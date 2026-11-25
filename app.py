@@ -108,7 +108,7 @@ def sync_to_json():
         print(f"Ошибка синхронизации с JSON: {e}")
 
 def calculate_distance(point1, point2):
-    """Считает расстояние между двумя точками."""
+    """Считает расстояние между двумя точками (запасной вариант)."""
     x1, y1 = point1
     x2, y2 = point2
     return round(math.sqrt((x2 - x1)**2 + (y2 - y1)**2))
@@ -153,7 +153,7 @@ def init_db():
             db.session.commit()
             print("База данных успешно создана и заполнена из JSON!")
 
-# Вызываем инициализацию базы (теперь функция load_data уже известна Питону)
+# Вызываем инициализацию базы
 init_db()
 
 # ==========================================
@@ -196,19 +196,19 @@ def get_history():
             "payload": log.payload
         })
     return jsonify(result)
+
 @app.route('/api/coordinates', methods=['GET'])
 def get_coordinates():
     """Отдает текущие координаты и настройки."""
     points = {p.name: [p.x_coord, p.y_coord] for p in Point.query.all()}
-    # Настройки пока оставляем в JSON, так как для них пока нет таблицы в БД
     settings = load_data('settings.json') 
     return jsonify({"status": "success", "points": points, "settings": settings})
 
 @app.route('/api/coordinates', methods=['POST'])
 def save_coordinates():
+    """Сохраняет измененные координаты в БД с проверкой ограничений и удалением лишних."""
     data = request.json
     points_data = data.get('points', {})
-    settings = data.get('settings', {})
     
     # 1. Валидация
     for name, coords in points_data.items():
@@ -226,15 +226,12 @@ def save_coordinates():
 
     # 2. Сохранение и удаление
     try:
-        # Получаем список имен точек, которые сейчас есть в базе
         existing_points = Point.query.all()
         
-        # Удаляем те точки, которых НЕТ в присланных данных
         for point in existing_points:
             if point.name not in points_data:
                 db.session.delete(point)
         
-        # Обновляем существующие или добавляем новые
         for name, coords in points_data.items():
             point = Point.query.filter_by(name=name).first()
             if point:
@@ -281,6 +278,7 @@ def add_order():
     except Exception as e:
         db.session.rollback()
         return jsonify({"status": "error", "message": str(e)}), 400
+
 @app.route('/api/orders/<int:order_id>', methods=['DELETE'])
 def delete_order(order_id):
     order = Order.query.get(order_id)
@@ -323,6 +321,8 @@ def add_vehicle():
 def api_validate():
     orders = Order.query.all()
     vehicles = Vehicle.query.all()
+    # Получаем множество имен всех существующих точек из БД
+    valid_points = {p.name for p in Point.query.all()}
     
     errors = []
     if not vehicles:
@@ -331,18 +331,23 @@ def api_validate():
     max_capacity = max(v.capacity for v in vehicles)
     
     for order in orders:
+        # Проверка E-01: перевес
         if order.cargo_weight > max_capacity:
             errors.append(f"E-01: Заказ #{order.id} невозможно перевезти. Вес {order.cargo_weight}кг превышает макс. вместимость {max_capacity}кг.")
             
-        if not order.pickup_point or not order.delivery_point:
-            errors.append(f"E-02: В заказе #{order.id} отсутствуют координаты.")
+        # Проверка E-02: отсутствие координат (точки нет в базе)
+        if not order.pickup_point or order.pickup_point not in valid_points:
+            errors.append(f"E-02: В заказе #{order.id} отсутствуют координаты для пункта загрузки '{order.pickup_point}'.")
+            
+        if not order.delivery_point or order.delivery_point not in valid_points:
+            errors.append(f"E-02: В заказе #{order.id} отсутствуют координаты для пункта доставки '{order.delivery_point}'.")
             
     if errors:
         return jsonify({"status": "error", "errors": errors})
     else:
         return jsonify({"status": "success", "message": "Все данные корректны!"})
 
-@app.route('/api/plan', methods=['POST'])
+@app.route('/api/plan', methods=['POST']) # Исправлен пропущенный декоратор @
 def api_plan():
     job = ProcessingJob(status='processing')
     db.session.add(job)
@@ -353,11 +358,15 @@ def api_plan():
         vehicles = Vehicle.query.all()
         points = {p.name: [p.x_coord, p.y_coord] for p in Point.query.all()}
         
+        # Загружаем фиксированную матрицу расстояний
+        distance_matrix = load_data('distance_matrix.json')
+        
         # Загружаем настройки смены
         settings = load_data('settings.json')
         shift_start_str = settings.get('shift_start', '08:00')
         shift_end_str = settings.get('shift_end', '20:00')
         
+        # Переводим время смены в минуты для удобства
         def time_to_minutes(t_str):
             h, m = map(int, t_str.split(':'))
             return h * 60 + m
@@ -365,7 +374,6 @@ def api_plan():
         shift_start_min = time_to_minutes(shift_start_str)
         shift_end_min = time_to_minutes(shift_end_str)
         
-        # Инициализируем машины
         vehicle_routes = {
             v.id: {
                 "name": v.name, 
@@ -373,66 +381,53 @@ def api_plan():
                 "capacity": v.capacity, 
                 "orders": [], 
                 "total_weight": 0,
-                "current_time": shift_start_min,
-                "delivery_points": [] # Сюда собираем точки доставки
+                "current_time": shift_start_min
             } for v in vehicles
         }
         
         unassigned = []
         
-        # --- НОВАЯ ЛОГИКА: Группировка и дробление ---
-        # Сначала сгруппируем заказы по точкам доставки, чтобы машина ехала в одну точку один раз
-        grouped_orders = {}
         for order in orders:
-            point = order.delivery_point
-            if point not in grouped_orders:
-                grouped_orders[point] = []
-            grouped_orders[point].append(order)
-
-        # Теперь распределяем
-        for point_name, point_orders in grouped_orders.items():
-            for order in point_orders:
-                remaining_weight = order.cargo_weight
+            assigned = False
+            reason = "Нет подходящей машины по грузоподъемности."
+            
+            for v_id, v_info in vehicle_routes.items():
+                if v_info['total_weight'] + order.cargo_weight > v_info['capacity']:
+                    continue
                 
-                # Пытаемся распределить вес заказа по машинам (дробление)
-                while remaining_weight > 0:
-                    assigned = False
-                    
-                    # Ищем машину, у которой есть свободное место
-                    for v_id, v_info in vehicle_routes.items():
-                        free_space = v_info['capacity'] - v_info['total_weight']
-                        if free_space > 0:
-                            # Сколько можем взять?
-                            take_weight = min(remaining_weight, free_space)
-                            
-                            # Добавляем заказ (или его часть) в машину
-                            v_info['orders'].append({"order_id": order.id, "weight_taken": take_weight})
-                            v_info['total_weight'] += take_weight
-                            remaining_weight -= take_weight
-                            
-                            # Если машина едет в эту точку впервые, добавляем её в маршрут
-                            if point_name not in v_info['delivery_points']:
-                                v_info['delivery_points'].append(point_name)
-                            
-                            assigned = True
-                            break # Переходим к следующему куску веса или заказу
-                            
-                    if not assigned:
-                        # Если ни одна машина не может взять даже часть, значит, места нет вообще
-                        unassigned.append({
-                            "order_id": order.id,
-                            "reason": f"Не хватает свободного места в машинах для оставшихся {remaining_weight} кг."
-                        })
-                        break
+                try:
+                    window_parts = order.time_window.replace('.', ':').split('-')
+                    order_start_min = time_to_minutes(window_parts[0].strip())
+                    order_end_min = time_to_minutes(window_parts[1].strip())
+                except:
+                    order_start_min = shift_start_min
+                    order_end_min = shift_end_min
 
-        # --- Формируем результат ---
+                if v_info['current_time'] > order_end_min:
+                    reason = f"Машина {v_info['name']} не успевает к временному окну {order.time_window}."
+                    continue 
+
+                v_info['orders'].append(order)
+                v_info['total_weight'] += order.cargo_weight
+                v_info['current_time'] = max(v_info['current_time'], order_start_min) + 30
+                assigned = True
+                break
+            
+            if not assigned:
+                unassigned.append({
+                    "order_id": order.id,
+                    "reason": reason
+                })
+        
         result = []
         for v_id, v_info in vehicle_routes.items():
             if not v_info['orders']:
                 continue
                 
-            # Строим маршрут: Склад -> Уникальные точки доставки -> Склад
-            route_stops = ["склад"] + v_info['delivery_points'] + ["склад"]
+            route_stops = ["склад"]
+            for o in v_info['orders']:
+                route_stops.append(o.delivery_point)
+            route_stops.append("склад")
             
             route_details = []
             total_km = 0
@@ -441,12 +436,12 @@ def api_plan():
                 p1_name = route_stops[i]
                 p2_name = route_stops[i+1]
                 
-                if p1_name in points and p2_name in points:
-                    dist = calculate_distance(points[p1_name], points[p2_name])
+                # Считаем расстояние по МАТРИЦЕ
+                if p1_name in distance_matrix and p2_name in distance_matrix[p1_name]:
+                    dist = distance_matrix[p1_name][p2_name]
                     total_km += dist
                     route_details.append({"from": p1_name, "to": p2_name, "distance": dist})
             
-            # Сохраняем маршрут в БД (как и раньше)
             new_route = Route(vehicle_id=v_id, total_distance=total_km, job_id=job.id)
             db.session.add(new_route)
             db.session.flush()
@@ -491,7 +486,6 @@ def api_map_data():
     points = Point.query.all()
     points_dict = {p.name: {"x": p.x_coord, "y": p.y_coord} for p in points}
     
-    # Берем последние 5 маршрутов
     latest_routes = Route.query.order_by(Route.id.desc()).limit(5).all()
     routes_data = []
     for r in latest_routes:
@@ -505,27 +499,27 @@ def api_map_data():
 @app.route('/api/plan/latest', methods=['GET'])
 def api_plan_latest():
     """Отдает последний успешно рассчитанный план из базы данных"""
-    # Ищем последнюю успешную задачу
     job = ProcessingJob.query.filter_by(status='success').order_by(ProcessingJob.id.desc()).first()
     if not job:
         return jsonify({"status": "success", "plan": []})
     
-    # Достаем маршруты для этой задачи
     routes = Route.query.filter_by(job_id=job.id).all()
     points = {p.name: [p.x_coord, p.y_coord] for p in Point.query.all()}
+    
+    # Тоже используем матрицу для восстановления старых планов
+    distance_matrix = load_data('distance_matrix.json')
     
     result = []
     for r in routes:
         vehicle = Vehicle.query.get(r.vehicle_id)
         stops = [s.point_name for s in r.stops]
         
-        # Восстанавливаем детали маршрута (расстояния между точками)
         route_details = []
         for i in range(len(stops) - 1):
             p1, p2 = stops[i], stops[i+1]
             dist = 0
-            if p1 in points and p2 in points:
-                dist = calculate_distance(points[p1], points[p2])
+            if p1 in distance_matrix and p2 in distance_matrix[p1]:
+                dist = distance_matrix[p1][p2]
             route_details.append({"from": p1, "to": p2, "distance": dist})
             
         result.append({
