@@ -1,14 +1,12 @@
 {% extends "base.html" %}
 
 {% block content %}
-    <!-- Форма добавления заказа (скрыта по умолчанию) -->
     <div id="add-order-form" style="display: none; background: #fff; padding: 20px; margin-bottom: 20px; border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,0.1);">
         <h3>Новый заказ</h3>
         <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
             <input type="text" id="o-pickup" placeholder="Откуда" value="склад" style="padding: 5px;">
             <input type="text" id="o-delivery" placeholder="Куда (A, B...)" style="padding: 5px;">
-            
-            <!-- Выбор времени -->
+
             <div style="display: flex; align-items: center; gap: 5px; background: #f0f0f0; padding: 5px; border-radius: 3px;">
                 <span>с</span>
                 <input type="time" id="o-time-start" min="08:00" max="20:00" required style="padding: 5px; border: 1px solid #ccc;">
@@ -22,7 +20,6 @@
         </div>
     </div>
 
-    <!-- Форма добавления машины (скрыта по умолчанию) -->
     <div id="add-vehicle-form" style="display: none; background: #fff; padding: 20px; margin-bottom: 20px; border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,0.1);">
         <h3>Новый автомобиль</h3>
         <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
@@ -34,9 +31,7 @@
         </div>
     </div>
 
-    <!-- Таблицы -->
     <div class="content">
-        <!-- Таблица заказов -->
         <div class="panel">
             <div style="display: flex; justify-content: space-between; align-items: center;">
                 <h2>Заказы ({{ orders|length }})</h2>
@@ -53,13 +48,14 @@
                     <td>{{ order.delivery_point }}</td>
                     <td>{{ order.time_window }}</td>
                     <td>{{ order.cargo_weight }} кг</td>
-                    <td><button onclick="deleteOrder({{ order.id }})" style="background: #e74c3c; color: white; border: none; border-radius: 3px; cursor: pointer; padding: 3px 8px;">✕</button></td>
+                    <td>
+                        <button data-id="{{ order.id }}" onclick="deleteOrder(this.dataset.id)" style="background: #e74c3c; color: white; border: none; border-radius: 3px; cursor: pointer; padding: 3px 8px;">✕</button>
+                    </td>
                 </tr>
                 {% endfor %}
             </table>
         </div>
 
-        <!-- Таблица машин -->
         <div class="panel">
             <div style="display: flex; justify-content: space-between; align-items: center;">
                 <h2>Транспорт ({{ vehicles|length }})</h2>
@@ -75,22 +71,25 @@
                     <td>{{ vehicle.name }}</td>
                     <td>{{ vehicle.license_plate }}</td>
                     <td>{{ vehicle.capacity }} кг</td>
-                    <td><button onclick="deleteVehicle({{ vehicle.id }})" style="background: #e74c3c; color: white; border: none; border-radius: 3px; cursor: pointer; padding: 3px 8px;">✕</button></td>
+                    <td>
+                        <button data-id="{{ vehicle.id }}" onclick="deleteVehicle(this.dataset.id)" style="background: #e74c3c; color: white; border: none; border-radius: 3px; cursor: pointer; padding: 3px 8px;">✕</button>
+                    </td>
                 </tr>
                 {% endfor %}
             </table>
         </div>
     </div>
 
-    <!-- Кнопки действий -->
     <div style="text-align: center; margin-top: 20px;">
         <button class="btn" onclick="checkData()">Проверить данные</button>
         <button class="btn" style="background-color: #8e44ad; margin-left: 10px;" onclick="showHistory()">История запросов</button>
-        
-        <!-- Результат проверки -->
+
         <div id="result" style="display: none; max-width: 500px; margin: 20px auto;"></div>
-        
-        <!-- История -->
+
         <div id="history-result" style="margin-top: 20px; text-align: left;"></div>
     </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='index.js') }}"></script>
 {% endblock %}

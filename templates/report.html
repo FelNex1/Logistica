@@ -2,6 +2,14 @@
 {% block content %}
     <div class="panel" style="margin: 20px;">
         <h2>Отчёт о нарушениях и длине маршрутов</h2>
-        <p>Тут будет выводиться итоговый отчет.</p>
+        <button class="btn" style="background-color: #3498db;" onclick="loadReport()">Обновить отчёт</button>
+
+        <div id="report-result" style="margin-top: 20px;">
+            <p>Тут будет выводиться итоговый отчет.</p>
+        </div>
     </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='report.js') }}"></script>
 {% endblock %}
