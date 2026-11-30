@@ -454,16 +454,46 @@ def api_plan():
         for v_id, v_info in vehicle_routes.items():
             if not v_info['orders']:
                 continue
+            
+            # --- АЛГОРИТМ БЛИЖАЙШЕГО СОСЕДА ---
+            # У нас есть список точек, куда надо заехать (без дублей)
+            unvisited_points = list(set(v_info['delivery_points'])) 
+            route_stops = ["склад"] # Начинаем со склада
+            current_point = "склад"
+            
+            while unvisited_points:
+                # Ищем ближайшую точку из оставшихся
+                nearest_point = None
+                min_dist = float('inf')
                 
-            route_stops = ["склад"] + v_info['delivery_points'] + ["склад"]
+                for point_name in unvisited_points:
+                    if current_point in points and point_name in points:
+                        dist = calculate_distance(points[current_point], points[point_name])
+                        if dist < min_dist:
+                            min_dist = dist
+                            nearest_point = point_name
+                            
+                # Если нашли ближайшую, добавляем её в маршрут и переходим туда
+                if nearest_point:
+                    route_stops.append(nearest_point)
+                    unvisited_points.remove(nearest_point)
+                    current_point = nearest_point
+                else:
+                    break # Защита от ошибки, если точек нет в базе
+            
+            route_stops.append("склад") # Возвращаемся на склад
+            # -----------------------------------
+
             route_details = []
             total_km = 0
             
+            # Считаем общий вес для каждой точки, чтобы потом вывести в таблице
             weight_at_point = {}
             for o in v_info['orders']:
                 pt = o['delivery_point']
                 weight_at_point[pt] = weight_at_point.get(pt, 0) + o['weight']
             
+            # Считаем километраж между точками в новом порядке
             for i in range(len(route_stops) - 1):
                 p1_name = route_stops[i]
                 p2_name = route_stops[i+1]
@@ -472,6 +502,7 @@ def api_plan():
                     dist = calculate_distance(points[p1_name], points[p2_name])
                     total_km += dist
                     
+                    # Вытаскиваем вес для точки, в которую едем
                     cargo_at_this_leg = weight_at_point.get(p2_name, 0)
                     if p2_name == "склад":
                         cargo_at_this_leg = 0
@@ -483,6 +514,7 @@ def api_plan():
                         "weight": cargo_at_this_leg
                     })
             
+            # --- СОХРАНЕНИЕ МАРШРУТА В БАЗУ ДАННЫХ ---
             new_route = Route(vehicle_id=v_id, total_distance=total_km, job_id=job_id)
             db.session.add(new_route)
             db.session.flush()
@@ -490,6 +522,7 @@ def api_plan():
             for seq_index, stop_name in enumerate(route_stops):
                 db.session.add(RouteStop(route_id=new_route.id, point_name=stop_name, sequence=seq_index))
 
+            # Добавляем данные в итоговый ответ для фронтенда
             result.append({
                 "vehicle_name": v_info['name'], 
                 "vehicle_id": v_id, 
@@ -498,16 +531,6 @@ def api_plan():
                 "total_km": total_km,
                 "arrival_time": f"{v_info['current_time'] // 60:02d}:{v_info['current_time'] % 60:02d}"
             })
-            
-            # --- ОБНОВЛЯЕМ ВРЕМЯ В ЗАКАЗЕ ---
-            # Берем ID заказов, которые взяла эта машина, и записываем им время прибытия
-            # (Упрощенно: пишем время возвращения машины на склад как "время выполнения")
-            final_time_str = f"{v_info['current_time'] // 60:02d}:{v_info['current_time'] % 60:02d}"
-            for o_data in v_info['orders']:
-                order_to_update = db.session.get(Order, o_data['order_id'])
-                if order_to_update:
-                    # Записываем время, во сколько машина приедет на эту точку
-                    order_to_update.time_window = f"Доставка к {final_time_str}"
             
         # 7. Завершаем задачу
         job = db.session.get(ProcessingJob, job_id)
