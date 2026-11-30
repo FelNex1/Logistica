@@ -7,6 +7,12 @@ from datetime import datetime
 
 app = Flask(__name__)
 
+def calculate_distance(point1, point2):
+    """Считает расстояние между двумя точками по координатам."""
+    x1, y1 = point1
+    x2, y2 = point2
+    return round(math.sqrt((x2 - x1)**2 + (y2 - y1)**2))
+
 # ==========================================
 # 1. НАСТРОЙКА БАЗЫ ДАННЫХ
 # ==========================================
@@ -336,78 +342,86 @@ def api_validate():
 
 @app.route('/api/plan', methods=['POST'])
 def api_plan():
+    # 1. Создаем задачу в БД
     job = ProcessingJob(status='processing')
     db.session.add(job)
     db.session.commit()
-    job_id = job.id
-    db.session.expire_all()
+    job_id = job.id  # <--- ВОТ ТА САМАЯ ПЕРЕМЕННАЯ, КОТОРОЙ НЕ ХВАТАЛО
+    
     try:
+        # 2. Достаем данные из базы
         orders = Order.query.all()
         vehicles = Vehicle.query.all()
         points = {p.name: [p.x_coord, p.y_coord] for p in Point.query.all()}
         
+        # 3. Загружаем настройки смены
         settings = load_data('settings.json')
-        shift_start_min = time_to_minutes(settings.get('shift_start', '08:00'))
-        shift_end_min = time_to_minutes(settings.get('shift_end', '20:00'))
-        max_route_time = settings.get('max_route_time', 480)
+        shift_start_str = settings.get('shift_start', '08:00')
+        shift_end_str = settings.get('shift_end', '20:00')
+        
+        def time_to_minutes(t_str):
+            h, m = map(int, t_str.split(':'))
+            return h * 60 + m
 
+        shift_start_min = time_to_minutes(shift_start_str)
+        shift_end_min = time_to_minutes(shift_end_str)
+        
+        # 4. Инициализируем машины
         vehicle_routes = {
             v.id: {
-                "name": v.name, "license_plate": v.license_plate, "capacity": v.capacity,
-                "orders": [], "total_weight": 0, "current_time": shift_start_min,
-                "current_point": "склад", "delivery_points": [], "total_time_min": 0
+                "name": v.name, 
+                "license_plate": v.license_plate, 
+                "capacity": v.capacity, 
+                "orders": [], 
+                "total_weight": 0,
+                "delivery_points": []
             } for v in vehicles
         }
         
         unassigned = []
-
+        
+        # 5. Логика распределения
         for order in orders:
             assigned = False
             reason = "Нет подходящей машины по грузоподъемности."
             
             try:
-                window_parts = order.time_window.replace('.', ':').split('-')
+                time_str = order.time_window.replace('.', ':')
+                window_parts = time_str.split('-')
                 order_start_min = time_to_minutes(window_parts[0].strip())
                 order_end_min = time_to_minutes(window_parts[1].strip())
             except:
                 order_start_min = shift_start_min
                 order_end_min = shift_end_min
 
+            if order_end_min > shift_end_min or order_start_min < shift_start_min:
+                unassigned.append({
+                    "order_id": order.id,
+                    "reason": f"Время заказа ({order.time_window}) выходит за пределы смены (08:00-20:00)."
+                })
+                continue
+
             for v_id, v_info in vehicle_routes.items():
                 if v_info['total_weight'] + order.cargo_weight > v_info['capacity']:
-                    continue
-
-                dist = get_distance(v_info['current_point'], order.delivery_point)
-                travel_time = dist * 2  # 2 минуты на 1 км
-                
-                # Проверка max_route_time
-                if v_info['total_time_min'] + travel_time + 15 > max_route_time:
-                    reason = f"Машина {v_info['name']} превысит лимит времени в пути ({max_route_time} мин)."
-                    continue
-
-                arrival_time = v_info['current_time'] + travel_time
-                wait_time = max(0, order_start_min - arrival_time)
-                actual_delivery_time = arrival_time + wait_time
-
-                if actual_delivery_time > order_end_min:
-                    reason = f"Машина {v_info['name']} не успевает к временному окну {order.time_window}."
                     continue 
-
+                
                 v_info['orders'].append(order)
                 v_info['total_weight'] += order.cargo_weight
-                v_info['current_time'] = actual_delivery_time + 15
-                v_info['current_point'] = order.delivery_point
-                v_info['total_time_min'] += travel_time + 15
                 
+                # Добавляем точку доставки в маршрут, если её там еще нет
                 if order.delivery_point not in v_info['delivery_points']:
                     v_info['delivery_points'].append(order.delivery_point)
-                
+                    
                 assigned = True
                 break
             
             if not assigned:
-                unassigned.append({"order_id": order.id, "reason": reason})
-
+                unassigned.append({
+                    "order_id": order.id,
+                    "reason": reason
+                })
+                
+        # 6. Формируем результат
         result = []
         for v_id, v_info in vehicle_routes.items():
             if not v_info['orders']:
@@ -421,8 +435,8 @@ def api_plan():
                 p1_name = route_stops[i]
                 p2_name = route_stops[i+1]
                 
-                dist = get_distance(p1_name, p2_name)
-                if dist > 0:
+                if p1_name in points and p2_name in points:
+                    dist = calculate_distance(points[p1_name], points[p2_name])
                     total_km += dist
                     route_details.append({"from": p1_name, "to": p2_name, "distance": dist})
             
@@ -434,10 +448,14 @@ def api_plan():
                 db.session.add(RouteStop(route_id=new_route.id, point_name=stop_name, sequence=seq_index))
 
             result.append({
-                "vehicle_name": v_info['name'], "vehicle_id": v_id, "license_plate": v_info['license_plate'],
-                "route_details": route_details, "total_km": total_km
+                "vehicle_name": v_info['name'], 
+                "vehicle_id": v_id, 
+                "license_plate": v_info['license_plate'],
+                "route_details": route_details, 
+                "total_km": total_km
             })
             
+        # 7. Завершаем задачу
         job = db.session.get(ProcessingJob, job_id)
         job.status = 'success'
         job.end_time = datetime.utcnow()
@@ -454,7 +472,7 @@ def api_plan():
         job = db.session.get(ProcessingJob, job_id)
         if job:
             job.status = 'error'
-            job.error_code = str(e)[:50]
+            job.error_code = str(e)
             job.end_time = datetime.utcnow()
             db.session.commit()
         return jsonify({"status": "error", "message": str(e)}), 500

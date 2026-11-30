@@ -10,21 +10,21 @@
         "id": 3,
         "pickup": "склад",
         "delivery": "C",
-        "time": "9.00-12.00",
+        "time": "9.00-16.00",
         "weight": 400
     },
     {
         "id": 4,
         "pickup": "склад",
         "delivery": "D",
-        "time": "9.00-13.00",
+        "time": "9.00-18.00",
         "weight": 600
     },
     {
         "id": 5,
         "pickup": "склад",
         "delivery": "C",
-        "time": "9.00-12.00",
+        "time": "9.00-16.00",
         "weight": 400
     },
     {
