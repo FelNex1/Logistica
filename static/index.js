@@ -69,46 +69,33 @@ async function showHistory() {
 async function submitOrder() {
     const pickup = document.getElementById('o-pickup').value.trim();
     const delivery = document.getElementById('o-delivery').value.trim();
-    const startTime = document.getElementById('o-time-start').value;
-    const endTime = document.getElementById('o-time-end').value;
     const weight = parseInt(document.getElementById('o-weight').value, 10);
 
-    if (!pickup || !delivery) {
-        alert('Ошибка: Заполните пункты загрузки и доставки!');
-        return;
-    }
-    if (!startTime || !endTime) {
-        alert('Ошибка: Укажите временное окно доставки!');
-        return;
-    }
-    if (startTime >= endTime) {
-        alert('Ошибка: Время окончания должно быть позже начала!');
-        return;
-    }
-    if (isNaN(weight) || weight <= 0) {
-        alert('Ошибка: Вес должен быть положительным числом!');
+    if (!pickup || !delivery || isNaN(weight) || weight <= 0) {
+        alert('Ошибка: Заполните корректно все поля (вес должен быть положительным)!');
         return;
     }
 
-    try {
-        const { ok, data } = await api('/api/orders', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                pickup, delivery,
-                time: `${startTime}-${endTime}`,
-                weight
-            })
-        });
+    const data = {
+        pickup: pickup,
+        delivery: delivery,
+        time: "08:00-20:00",
+        weight:weight
+    };
 
-        if (ok) {
+    fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    })
+    .then(response => response.json())
+    .then(res => {
+        if (res.status === 'success') {
             window.location.reload();
         } else {
-            alert('Ошибка сервера: ' + (data.message || 'неизвестно'));
+            alert('Ошибка: ' + res.message);
         }
-    } catch (e) {
-        alert('Ошибка при отправке данных: ' + e.message);
-    }
+    });
 }
 
 // ---------- Удаление заказа ----------
