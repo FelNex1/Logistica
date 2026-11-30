@@ -10,7 +10,6 @@ document.addEventListener('DOMContentLoaded', function () {
 
 /**
  * Рендерит план в HTML. Возвращает строку.
- * Используется и в calculatePlan, и в loadLatestPlan.
  */
 function buildPlanHtml(plan) {
     if (!plan || plan.length === 0) {
@@ -19,18 +18,46 @@ function buildPlanHtml(plan) {
 
     let html = '<h3>План по автомобилям</h3>';
     plan.forEach(vehicle => {
-        html += `<div style="margin-bottom: 20px; border: 1px solid #ccc; padding: 10px;">
-            <h4>${escapeHtml(vehicle.vehicle_name)} [${escapeHtml(vehicle.license_plate)}]</h4>
-            <table style="width:100%; margin-bottom: 10px;">
-                <tr><th>Откуда</th><th>Куда</th><th>Расстояние</th></tr>`;
-        (vehicle.route_details || []).forEach(seg => {
+        html += `<div style="margin-bottom: 20px; border: 1px solid #ccc; padding: 15px; border-radius: 5px; background: #fff;">
+                    <h4 style="margin-top: 0; color: #2c3e50;">${escapeHtml(vehicle.vehicle_name)} [${escapeHtml(vehicle.license_plate)}]</h4>`;
+        
+        // Вывод взятых заказов
+        if (vehicle.orders && vehicle.orders.length > 0) {
+            html += `<div style="margin-bottom: 10px; background: #e8f8f5; padding: 10px; border-radius: 3px; border-left: 4px solid #1abc9c;">
+                        <strong>Взятые заказы:</strong> `;
+            vehicle.orders.forEach(o => {
+                html += `<span style="display:inline-block; margin-right: 15px;">
+                            Заказ #${o.order_id} <strong>(${o.weight} кг)</strong> в ${escapeHtml(o.delivery_point)}
+                         </span>`;
+            });
+            html += `</div>`;
+        }
+
+        // Таблица маршрута
+        html += `<table style="width:100%; margin-bottom: 10px; border-collapse: collapse;">
+                    <tr style="background: #f8f9fa;">
+                        <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Откуда</th>
+                        <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Куда</th>
+                        <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Расстояние</th>
+                        <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Груз на борту</th>
+                    </tr>`;
+        
+        vehicle.route_details.forEach(seg => {
+            let weightStyle = seg.weight > 0 ? 'color: #27ae60; font-weight: bold;' : 'color: #999;';
+            let weightText = seg.weight > 0 ? `${seg.weight} кг` : '—';
+
             html += `<tr>
-                <td>${escapeHtml(seg.from)}</td>
-                <td>${escapeHtml(seg.to)}</td>
-                <td>${seg.distance} км</td>
-            </tr>`;
+                        <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(seg.from)}</td>
+                        <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(seg.to)}</td>
+                        <td style="padding: 8px; border-bottom: 1px solid #eee;">${seg.distance} км</td>
+                        <td style="padding: 8px; border-bottom: 1px solid #eee; ${weightStyle}">${weightText}</td>
+                     </tr>`;
         });
-        html += `</table><strong>Общий пробег: ${vehicle.total_km} км</strong></div>`;
+        
+        html += `</table>
+                 <div style="font-weight: bold; color: #e67e22;">Общий пробег: ${vehicle.total_km} км</div>
+                 <div style="font-weight: bold; color: #2980b9; margin-top: 5px;">Время возвращения: ${vehicle.arrival_time || '—'}</div>
+                 </div>`;
     });
     return html;
 }
@@ -67,55 +94,12 @@ async function calculatePlan() {
             return;
         }
 
-        let html = '<h3>План по автомобилям</h3>';
-        
-        data.plan.forEach(vehicle => {
-            html += `<div style="margin-bottom: 20px; border: 1px solid #ccc; padding: 15px; border-radius: 5px; background: #fff;">
-                        <h4 style="margin-top: 0;">${vehicle.vehicle_name} [${vehicle.license_plate}]</h4>`;
-            
-            // Вывод взятых заказов
-            if (vehicle.orders && vehicle.orders.length > 0) {
-                html += `<div style="margin-bottom: 10px; background: #e8f8f5; padding: 10px; border-radius: 3px;">
-                            <strong>Взятые заказы:</strong> `;
-                vehicle.orders.forEach(o => {
-                    html += `<span style="margin-right: 15px;">Заказ #${o.order_id} <strong>(${o.weight} кг)</strong> в ${o.delivery_point}</span>`;
-                });
-                html += `</div>`;
-            }
+        planDiv.innerHTML = buildPlanHtml(data.plan);
 
-            // Таблица маршрута
-            html += `<table style="width:100%; margin-bottom: 10px; border-collapse: collapse;">
-                        <tr style="background: #f8f9fa;">
-                            <th style="padding: 8px; text-align: left;">Откуда</th>
-                            <th style="padding: 8px; text-align: left;">Куда</th>
-                            <th style="padding: 8px; text-align: left;">Расстояние</th>
-                            <th style="padding: 8px; text-align: left;">Груз на борту</th>
-                        </tr>`;
-            
-            vehicle.route_details.forEach(seg => {
-                let weightText = seg.weight > 0 ? `${seg.weight} кг` : '—';
-                let weightColor = seg.weight > 0 ? 'color: #27ae60; font-weight: bold;' : 'color: #999;';
-                
-                html += `<tr>
-                            <td style="padding: 8px; border-bottom: 1px solid #eee;">${seg.from}</td>
-                            <td style="padding: 8px; border-bottom: 1px solid #eee;">${seg.to}</td>
-                            <td style="padding: 8px; border-bottom: 1px solid #eee;">${seg.distance} км</td>
-                            <td style="padding: 8px; border-bottom: 1px solid #eee; ${weightColor}">${weightText}</td>
-                         </tr>`;
-            });
-            
-            html += `</table>
-                     <div style="font-weight: bold; color: #e67e22;">Общий пробег: ${vehicle.total_km} км</div>
-                     <div style="font-weight: bold; color: #2980b9; margin-top: 5px;">Время возвращения: ${vehicle.arrival_time || '—'}</div>
-                     </div>`;
-        });
-        
-        // Кнопка возврата (ДОБАВЛЕНА СЮДА, ПОСЛЕ ФОРМИРОВАНИЯ ПЛАНА)
-        html += `<div style="text-align: center; margin-top: 20px;">
+        // Кнопка возврата к заказам
+        planDiv.innerHTML += `<div style="text-align: center; margin-top: 20px;">
                     <button class="btn" onclick="window.location.href='/'">Вернуться к заказам (обновить время)</button>
                  </div>`;
-
-        planDiv.innerHTML = html;
 
         // Вывод нераспределенных
         if (data.unassigned && data.unassigned.length > 0) {
@@ -133,57 +117,93 @@ async function calculatePlan() {
     }
 }
 
-// --- Вспомогательная функция для отрисовки карточек машин ---
-function buildPlanHtml(plan) {
-    if (!plan || plan.length === 0) {
-        return '<p>Нет загруженных машин для отображения плана.</p>';
+async function resetPlan() {
+    if (!confirm('Вы уверены, что хотите сбросить весь план? Все рассчитанные маршруты будут удалены.')) {
+        return;
     }
 
-    let html = '<h3>План по автомобилям</h3>';
+    const planDiv = document.getElementById('plan-result');
+    const unassignedDiv = document.getElementById('unassigned-result');
+    
+    if (planDiv) planDiv.innerHTML = 'Сброс...';
+    if (unassignedDiv) unassignedDiv.innerHTML = '';
 
-    plan.forEach(vehicle => {
-        html += `<div style="margin-bottom: 20px; border: 1px solid #ccc; padding: 15px; border-radius: 5px; background: #fff;">
-                    <h4 style="margin-top: 0; color: #2c3e50;">${escapeHtml(vehicle.vehicle_name)} [${escapeHtml(vehicle.license_plate)}]</h4>`;
-        
-        // --- ВЫВОД ВЗЯТЫХ ЗАКАЗОВ (Дробление) ---
-        if (vehicle.orders && vehicle.orders.length > 0) {
-            html += `<div style="margin-bottom: 10px; background: #e8f8f5; padding: 10px; border-radius: 3px; border-left: 4px solid #1abc9c;">
-                        <strong>Взятые заказы:</strong> `;
-            vehicle.orders.forEach(o => {
-                html += `<span style="display:inline-block; margin-right: 15px;">
-                            Заказ #${o.order_id} <strong>(${o.weight} кг)</strong> в ${escapeHtml(o.delivery_point)}
-                         </span>`;
-            });
-            html += `</div>`;
+    try {
+        const response = await fetch('/api/reset', { method: 'POST' });
+        const data = await response.json();
+
+        if (data.status === 'success') {
+            if (planDiv) {
+                planDiv.innerHTML = '<div style="color: #27ae60; font-weight: bold; padding: 10px; background: #d4edda; border-radius: 5px;">План успешно сброшен! Теперь заказы снова можно распределить заново.</div>';
+            }
+            setTimeout(() => { if (planDiv) planDiv.innerHTML = ''; }, 3000);
+        } else {
+            if (planDiv) planDiv.innerHTML = `<div class="error">Ошибка: ${data.message}</div>`;
+        }
+    } catch (e) {
+        if (planDiv) planDiv.innerHTML = `<div class="error">Ошибка сети: ${e.message}</div>`;
+    }
+}
+
+async function savePlan() {
+    const planDiv = document.getElementById('plan-result');
+    if (!planDiv || planDiv.innerHTML.includes('Нет рассчитанных')) {
+        alert('Сначала рассчитайте план!');
+        return;
+    }
+    
+    const planHtml = planDiv.innerHTML;
+    
+    try {
+        const response = await fetch('/api/plan/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ plan: planHtml }) // Сохраняем HTML как строку
+        });
+        const data = await response.json();
+
+        if (data.status === 'success') {
+            alert('План успешно сохранен в базу данных!');
+        } else {
+            alert('Ошибка: ' + data.message);
+        }
+    } catch (e) {
+        alert('Ошибка сети: ' + e.message);
+    }
+}
+async function showSavedPlans() {
+    const planDiv = document.getElementById('plan-result');
+    planDiv.innerHTML = 'Загрузка истории...';
+
+    try {
+        const response = await fetch('/api/plan/saved');
+        const data = await response.json();
+
+        if (data.saved_plans.length === 0) {
+            planDiv.innerHTML = '<p>Сохраненных планов пока нет.</p>';
+            return;
         }
 
-        // --- ВЫВОД МАРШРУТА ---
-        html += `<table style="width:100%; margin-bottom: 10px; border-collapse: collapse;">
-                    <tr style="background: #f8f9fa;">
-                        <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Откуда</th>
-                        <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Куда</th>
-                        <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Расстояние</th>
-                        <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Груз на борту</th>
-                    </tr>`;
-        
-        vehicle.route_details.forEach(seg => {
-            let weightStyle = seg.weight > 0 ? 'color: #27ae60; font-weight: bold;' : 'color: #999;';
-            let weightText = seg.weight > 0 ? `${seg.weight} кг` : '—';
-
-            html += `<tr>
-                        <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(seg.from)}</td>
-                        <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(seg.to)}</td>
-                        <td style="padding: 8px; border-bottom: 1px solid #eee;">${seg.distance} км</td>
-                        <td style="padding: 8px; border-bottom: 1px solid #eee; ${weightStyle}">${weightText}</td>
-                     </tr>`;
+        let html = '<h3>История сохраненных планов</h3>';
+        data.saved_plans.forEach((sp, index) => {
+            html += `<div style="border: 1px solid #ccc; margin-bottom: 10px; padding: 10px;">
+                        <strong>Сохранено: ${sp.date}</strong>
+                        <button class="btn" style="padding: 2px 10px; margin-left: 10px;" onclick="loadSavedPlan(${index})">Показать</button>
+                     </div>`;
         });
+        planDiv.innerHTML = html;
         
-        // --- ВОТ ЗДЕСЬ МЫ ЗАКРЫВАЕМ БЛОК И ДОБАВЛЯЕМ ВРЕМЯ ---
-        html += `</table>
-                 <div style="font-weight: bold; color: #e67e22;">Общий пробег: ${vehicle.total_km} км</div>
-                 <div style="font-weight: bold; color: #27ae60; margin-top: 5px;">Время возвращения: ${vehicle.arrival_time || '—'}</div>
-                 </div>`;
-    });
+        // Сохраняем данные в глобальную переменную для быстрого доступа
+        window.savedPlansData = data.saved_plans;
 
-    return html;
+    } catch (e) {
+        planDiv.innerHTML = `<div class="error">Ошибка: ${e.message}</div>`;
+    }
+}
+
+function loadSavedPlan(index) {
+    const plan = window.savedPlansData[index];
+    if (plan) {
+        document.getElementById('plan-result').innerHTML = plan.data;
+    }
 }

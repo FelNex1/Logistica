@@ -75,6 +75,12 @@ class RequestLog(db.Model):
     timestamp = db.Column(db.DateTime, default=datetime.utcnow)
     payload = db.Column(db.Text, nullable=False)
 
+class SavedPlan(db.Model):
+    __tablename__ = 'saved_plans'
+    id = db.Column(db.Integer, primary_key=True)
+    date_created = db.Column(db.DateTime, default=datetime.utcnow)
+    plan_data = db.Column(db.Text, nullable=False) # Сюда запишем JSON с планом
+
 # ==========================================
 # 3. ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
 # ==========================================
@@ -521,6 +527,13 @@ def api_plan():
 
             for seq_index, stop_name in enumerate(route_stops):
                 db.session.add(RouteStop(route_id=new_route.id, point_name=stop_name, sequence=seq_index))
+                       # --- ОБНОВЛЕНИЕ ВРЕМЕНИ В ЗАКАЗАХ ---
+            final_time_str = f"{v_info['current_time'] // 60:02d}:{v_info['current_time'] % 60:02d}"
+            for o_data in v_info['orders']:
+                order_to_update = db.session.get(Order, o_data['order_id'])
+                if order_to_update:
+                    # Записываем время прибытия в заказ
+                    order_to_update.time_window = f"Доставка к {final_time_str}"
 
             # Добавляем данные в итоговый ответ для фронтенда
             result.append({
@@ -529,8 +542,11 @@ def api_plan():
                 "license_plate": v_info['license_plate'],
                 "route_details": route_details, 
                 "total_km": total_km,
-                "arrival_time": f"{v_info['current_time'] // 60:02d}:{v_info['current_time'] % 60:02d}"
+                "arrival_time": final_time_str
             })
+            
+        # КОММИТ ПОСЛЕ ЦИКЛА (когда все заказы и маршруты обновлены)
+        db.session.commit()
             
         # 7. Завершаем задачу
         job = db.session.get(ProcessingJob, job_id)
@@ -553,6 +569,29 @@ def api_plan():
             job.error_code = str(e)
             job.end_time = datetime.utcnow()
             db.session.commit()
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+@app.route('/api/reset', methods=['POST'])
+def reset_plan():
+    """Полный сброс плана и возврат заказов в исходное состояние."""
+    try:
+        # 1. Удаляем все остановки маршрутов
+        RouteStop.query.delete()
+        # 2. Удаляем все маршруты
+        Route.query.delete()
+        # 3. Удаляем логи задач и запросов
+        RequestLog.query.delete()
+        ProcessingJob.query.delete()
+        
+        # 4. Возвращаем заказам исходное время (чтобы они не были "Доставлено к...")
+        orders = Order.query.all()
+        for order in orders:
+            order.time_window = "08:00-20:00" # Исходная заглушка
+            
+        db.session.commit()
+        return jsonify({"status": "success", "message": "План успешно сброшен!"})
+    except Exception as e:
+        db.session.rollback()
         return jsonify({"status": "error", "message": str(e)}), 500
 
 @app.route('/api/map-data', methods=['GET'])
@@ -590,6 +629,26 @@ def api_plan_latest():
             "license_plate": vehicle.license_plate, "route_details": route_details, "total_km": r.total_distance
         })
     return jsonify({"status": "success", "plan": result})
+
+@app.route('/api/plan/save', methods=['POST'])
+def save_plan():
+    """Сохраняет текущий план в базу данных."""
+    data = request.json
+    try:
+        new_saved = SavedPlan(plan_data=json.dumps(data.get('plan', []), ensure_ascii=False))
+        db.session.add(new_saved)
+        db.session.commit()
+        return jsonify({"status": "success", "message": "План сохранен!"})
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+@app.route('/api/plan/saved', methods=['GET'])
+def get_saved_plans():
+    """Отдает список всех сохраненных планов."""
+    plans = SavedPlan.query.order_by(SavedPlan.date_created.desc()).all()
+    result = [{"id": p.id, "date": p.date_created.strftime("%d.%m.%Y %H:%M"), "data": json.loads(p.plan_data)} for p in plans]
+    return jsonify({"status": "success", "saved_plans": result})
 
 if __name__ == '__main__':
     app.run(debug=True)
