@@ -66,21 +66,36 @@ async function showHistory() {
 }
 
 // ---------- Добавление заказа ----------
-async function submitOrder() {
+function submitOrder() {
+    const startTime = document.getElementById('o-time-start').value;
+    const endTime = document.getElementById('o-time-end').value;
     const pickup = document.getElementById('o-pickup').value.trim();
     const delivery = document.getElementById('o-delivery').value.trim();
-    const weight = parseInt(document.getElementById('o-weight').value, 10);
+    const weight = parseInt(document.getElementById('o-weight').value);
 
-    if (!pickup || !delivery || isNaN(weight) || weight <= 0) {
-        alert('Ошибка: Заполните корректно все поля (вес должен быть положительным)!');
+    // Проверки
+    if (!pickup || !delivery) {
+        alert("Заполните пункты загрузки и доставки!");
+        return;
+    }
+    if (!startTime || !endTime) {
+        alert("Укажите время доставки!");
+        return;
+    }
+    if (startTime >= endTime) {
+        alert("Время окончания должно быть позже времени начала!");
+        return;
+    }
+    if (isNaN(weight) || weight <= 0) {
+        alert("Вес должен быть положительным числом!");
         return;
     }
 
     const data = {
         pickup: pickup,
         delivery: delivery,
-        time: "08:00-20:00",
-        weight:weight
+        time: `${startTime}-${endTime}`, 
+        weight: weight
     };
 
     fetch('/api/orders', {
@@ -93,8 +108,12 @@ async function submitOrder() {
         if (res.status === 'success') {
             window.location.reload();
         } else {
-            alert('Ошибка: ' + res.message);
+            alert('Ошибка сервера: ' + res.message);
         }
+    })
+    .catch(err => {
+        console.error(err);
+        alert('Ошибка при отправке данных на сервер');
     });
 }
 

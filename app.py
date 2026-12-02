@@ -319,32 +319,30 @@ def add_vehicle():
 
 @app.route('/api/validate', methods=['POST'])
 def api_validate():
-    db.session.expire_all()
     orders = Order.query.all()
     vehicles = Vehicle.query.all()
-    valid_points = {p.name for p in Point.query.all()}
     
     errors = []
     if not vehicles:
-        errors.append("E-04: Нет доступного транспорта")
-    else:
-        max_capacity = max(v.capacity for v in vehicles)
-        for order in orders:
-            if order.cargo_weight > max_capacity:
-                errors.append(f"E-01: Заказ #{order.id} невозможно перевезти. Вес {order.cargo_weight}кг превышает макс. вместимость {max_capacity}кг.")
-            if not order.pickup_point or order.pickup_point not in valid_points:
-                errors.append(f"E-02: В заказе #{order.id} отсутствуют координаты для пункта загрузки '{order.pickup_point}'.")
-            if not order.delivery_point or order.delivery_point not in valid_points:
-                errors.append(f"E-02: В заказе #{order.id} отсутствуют координаты для пункта доставки '{order.delivery_point}'.")
-
-    db.session.add(RequestLog(action_type='validate', payload=json.dumps({
-        "orders_count": len(orders), "vehicles_count": len(vehicles), "errors": errors
-    }, ensure_ascii=False)))
-    db.session.commit()
-
+        return jsonify({"status": "error", "errors": ["E-04: Нет доступного транспорта"]})
+        
+    # Считаем общий вес всех заказов и общую вместимость всех машин
+    total_weight = sum(o.cargo_weight for o in orders)
+    total_capacity = sum(v.capacity for v in vehicles)
+    
+    # Проверяем, хватает ли машин на весь груз
+    if total_weight > total_capacity:
+        errors.append(f"E-01: Общий вес заказов ({total_weight} кг) превышает общую грузоподъемность автопарка ({total_capacity} кг). Часть заказов не будет распределена.")
+    
+    # Проверяем наличие координат у каждого заказа
+    for order in orders:
+        if not order.pickup_point or not order.delivery_point:
+            errors.append(f"E-02: В заказе #{order.id} отсутствуют координаты.")
+            
     if errors:
         return jsonify({"status": "error", "errors": errors})
-    return jsonify({"status": "success", "message": "Все данные корректны!"})
+    else:
+        return jsonify({"status": "success", "message": "Все данные корректны! Грузоподъемности достаточно."})
 
 @app.route('/api/plan', methods=['POST'])
 def api_plan():
@@ -394,12 +392,21 @@ def api_plan():
         unassigned = []
         
                 # 5. Логика распределения
+                # 5. Логика распределения (с учетом временных окон)
         unassigned = []
         
         for order in orders:
-            # Мы больше не смотрим на order.time_window, 
-            # так как время будет рассчитываться динамически!
-            
+            # Парсим время заказа
+            try:
+                time_str = order.time_window.replace('.', ':')
+                window_parts = time_str.split('-')
+                order_start_min = time_to_minutes(window_parts[0].strip())
+                order_end_min = time_to_minutes(window_parts[1].strip())
+            except:
+                # Если время кривое, ставим дефолт
+                order_start_min = shift_start_min
+                order_end_min = shift_end_min
+
             remaining_weight = order.cargo_weight
             
             while remaining_weight > 0:
@@ -409,7 +416,7 @@ def api_plan():
                     free_space = v_info['capacity'] - v_info['total_weight']
                     
                     if free_space > 0:
-                        # --- АВТОМАТИЧЕСКИЙ РАСЧЕТ ВРЕМЕНИ ---
+                        # Считаем время прибытия
                         current_point_name = "склад"
                         if v_info['delivery_points']:
                             current_point_name = v_info['delivery_points'][-1]
@@ -418,15 +425,18 @@ def api_plan():
                         if current_point_name in points and order.delivery_point in points:
                             dist = calculate_distance(points[current_point_name], points[order.delivery_point])
                         
-                        # Время в пути (в минутах) при скорости 60 км/ч
-                        travel_time = int((dist / 60) * 60)
+                        travel_time = int((dist / 60) * 60) # Скорость 60 км/ч
+                        arrival_time = v_info['current_time'] + travel_time + 30 # +30 мин разгрузка
                         
-                        # Время прибытия = текущее время + дорога + 30 минут на разгрузку
-                        arrival_time = v_info['current_time'] + travel_time + 30
+                        # --- ПРОВЕРКА ВРЕМЕННОГО ОКНА ---
+                        # Машина должна приехать до конца окна И не раньше начала (упрощенно: просто до конца)
+                        if arrival_time > order_end_min:
+                            continue # Не успевает - ищем другую машину
                         
-                        # Проверяем, успевает ли машина к концу смены (20:00)
-                        if arrival_time > shift_end_min:
-                            continue # Не успевает - ищем другую машину или отменяем
+                        # Если окно начинается позже, машина должна подождать (упрощенно)
+                        # Для простоты считаем, что она выезжает так, чтобы приехать к началу окна
+                        if arrival_time < order_start_min:
+                            arrival_time = order_start_min + 30
                         
                         # Назначаем
                         take_weight = min(remaining_weight, free_space)
@@ -442,16 +452,14 @@ def api_plan():
                         if order.delivery_point not in v_info['delivery_points']:
                             v_info['delivery_points'].append(order.delivery_point)
                         
-                        # ОБНОВЛЯЕМ ВРЕМЯ МАШИНЫ
                         v_info['current_time'] = arrival_time
-                        
                         assigned = True
-                        break 
+                        break
                 
                 if not assigned:
                     unassigned.append({
                         "order_id": order.id,
-                        "reason": f"Не хватает места или машина не успевает доехать до конца смены (20:00)."
+                        "reason": f"Машина не успевает к временному окну {order.time_window} или не хватает места."
                     })
                     break
 
