@@ -92,11 +92,11 @@ function submitOrder() {
     }
 
     const data = {
-        pickup: pickup,
-        delivery: delivery,
-        time: `${startTime}-${endTime}`, 
-        weight: weight
-    };
+    pickup: document.getElementById('o-pickup').value,
+    delivery: document.getElementById('o-delivery').value,
+    time: `${document.getElementById('o-time-start').value}-${document.getElementById('o-time-end').value}`, // Обратные кавычки!
+    weight: parseInt(document.getElementById('o-weight').value)
+};
 
     fetch('/api/orders', {
         method: 'POST',

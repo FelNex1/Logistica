@@ -95,30 +95,6 @@ def load_data(filename, default=None):
     except FileNotFoundError:
         return default
 
-def sync_to_json():
-    """Синхронизирует данные из БД обратно в JSON-файлы."""
-    try:
-        os.makedirs('data', exist_ok=True)
-        
-        orders = Order.query.all()
-        orders_data = [{"id": o.id, "pickup": o.pickup_point, "delivery": o.delivery_point, 
-                        "time": o.time_window, "weight": o.cargo_weight} for o in orders]
-        with open(os.path.join('data', 'orders.json'), 'w', encoding='utf-8') as f:
-            json.dump(orders_data, f, ensure_ascii=False, indent=4)
-
-        vehicles = Vehicle.query.all()
-        vehicles_data = [{"id": v.id, "name": v.name, "license_plate": v.license_plate, 
-                          "capacity": v.capacity} for v in vehicles]
-        with open(os.path.join('data', 'vehicles.json'), 'w', encoding='utf-8') as f:
-            json.dump(vehicles_data, f, ensure_ascii=False, indent=4)
-            
-        points = Point.query.all()
-        points_data = {p.name: [p.x_coord, p.y_coord] for p in points}
-        with open(os.path.join('data', 'points.json'), 'w', encoding='utf-8') as f:
-            json.dump(points_data, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"Ошибка синхронизации с JSON: {e}")
-
 def get_distance(p1_name, p2_name):
     """Берет расстояние из матрицы. Если нет — считает по координатам."""
     matrix = load_data('distance_matrix.json', {})
@@ -253,7 +229,6 @@ def save_coordinates():
                 db.session.add(Point(name=name, x_coord=float(coords[0]), y_coord=float(coords[1])))
                 
         db.session.commit()
-        sync_to_json()
         return jsonify({"status": "success", "message": "Данные координат обновлены!"})
     except Exception as e:
         db.session.rollback()
@@ -279,7 +254,6 @@ def add_order():
         db.session.add(Order(pickup_point=data['pickup'], delivery_point=data['delivery'],
                              time_window=time_str, cargo_weight=data['weight']))
         db.session.commit()
-        sync_to_json()
         return jsonify({"status": "success", "message": "Заказ добавлен!"})
     except Exception as e:
         db.session.rollback()
@@ -291,7 +265,6 @@ def delete_order(order_id):
     if order:
         db.session.delete(order)
         db.session.commit()
-        sync_to_json()
         return jsonify({"status": "success"})
     return jsonify({"status": "error", "message": "Заказ не найден"}), 404
 
@@ -301,7 +274,6 @@ def delete_vehicle(vehicle_id):
     if vehicle:
         db.session.delete(vehicle)
         db.session.commit()
-        sync_to_json()
         return jsonify({"status": "success"})
     return jsonify({"status": "error", "message": "Машина не найдена"}), 404
 
@@ -311,7 +283,6 @@ def add_vehicle():
     try:
         db.session.add(Vehicle(name=data['name'], license_plate=data['license_plate'], capacity=data['capacity']))
         db.session.commit()
-        sync_to_json()
         return jsonify({"status": "success", "message": "Машина добавлена!"})
     except Exception as e:
         db.session.rollback()
@@ -385,16 +356,11 @@ def api_plan():
             } for v in sorted_vehicles
         }
         
-        # --- НАСТРОЙКИ ВРЕМЕНИ ---
         AVG_SPEED_KMH = 40
         LOAD_TIME_MIN = 15
-
         unassigned = []
         
-                # 5. Логика распределения
-                # 5. Логика распределения (с учетом временных окон)
-        unassigned = []
-        
+        # 5. Логика распределения (с учетом временных окон)
         for order in orders:
             # Парсим время заказа
             try:
@@ -403,7 +369,6 @@ def api_plan():
                 order_start_min = time_to_minutes(window_parts[0].strip())
                 order_end_min = time_to_minutes(window_parts[1].strip())
             except:
-                # Если время кривое, ставим дефолт
                 order_start_min = shift_start_min
                 order_end_min = shift_end_min
 
@@ -425,16 +390,13 @@ def api_plan():
                         if current_point_name in points and order.delivery_point in points:
                             dist = calculate_distance(points[current_point_name], points[order.delivery_point])
                         
-                        travel_time = int((dist / 60) * 60) # Скорость 60 км/ч
-                        arrival_time = v_info['current_time'] + travel_time + 30 # +30 мин разгрузка
+                        travel_time = int((dist / 60) * 60) 
+                        arrival_time = v_info['current_time'] + travel_time + 30 
                         
-                        # --- ПРОВЕРКА ВРЕМЕННОГО ОКНА ---
-                        # Машина должна приехать до конца окна И не раньше начала (упрощенно: просто до конца)
+                        # Проверка временного окна
                         if arrival_time > order_end_min:
-                            continue # Не успевает - ищем другую машину
+                            continue 
                         
-                        # Если окно начинается позже, машина должна подождать (упрощенно)
-                        # Для простоты считаем, что она выезжает так, чтобы приехать к началу окна
                         if arrival_time < order_start_min:
                             arrival_time = order_start_min + 30
                         
@@ -470,13 +432,11 @@ def api_plan():
                 continue
             
             # --- АЛГОРИТМ БЛИЖАЙШЕГО СОСЕДА ---
-            # У нас есть список точек, куда надо заехать (без дублей)
             unvisited_points = list(set(v_info['delivery_points'])) 
-            route_stops = ["склад"] # Начинаем со склада
+            route_stops = ["склад"] 
             current_point = "склад"
             
             while unvisited_points:
-                # Ищем ближайшую точку из оставшихся
                 nearest_point = None
                 min_dist = float('inf')
                 
@@ -487,27 +447,24 @@ def api_plan():
                             min_dist = dist
                             nearest_point = point_name
                             
-                # Если нашли ближайшую, добавляем её в маршрут и переходим туда
                 if nearest_point:
                     route_stops.append(nearest_point)
                     unvisited_points.remove(nearest_point)
                     current_point = nearest_point
                 else:
-                    break # Защита от ошибки, если точек нет в базе
+                    break 
             
-            route_stops.append("склад") # Возвращаемся на склад
+            route_stops.append("склад")
             # -----------------------------------
 
             route_details = []
             total_km = 0
             
-            # Считаем общий вес для каждой точки, чтобы потом вывести в таблице
             weight_at_point = {}
             for o in v_info['orders']:
                 pt = o['delivery_point']
                 weight_at_point[pt] = weight_at_point.get(pt, 0) + o['weight']
             
-            # Считаем километраж между точками в новом порядке
             for i in range(len(route_stops) - 1):
                 p1_name = route_stops[i]
                 p2_name = route_stops[i+1]
@@ -516,7 +473,6 @@ def api_plan():
                     dist = calculate_distance(points[p1_name], points[p2_name])
                     total_km += dist
                     
-                    # Вытаскиваем вес для точки, в которую едем
                     cargo_at_this_leg = weight_at_point.get(p2_name, 0)
                     if p2_name == "склад":
                         cargo_at_this_leg = 0
@@ -535,15 +491,11 @@ def api_plan():
 
             for seq_index, stop_name in enumerate(route_stops):
                 db.session.add(RouteStop(route_id=new_route.id, point_name=stop_name, sequence=seq_index))
-                       # --- ОБНОВЛЕНИЕ ВРЕМЕНИ В ЗАКАЗАХ ---
-            final_time_str = f"{v_info['current_time'] // 60:02d}:{v_info['current_time'] % 60:02d}"
-            for o_data in v_info['orders']:
-                order_to_update = db.session.get(Order, o_data['order_id'])
-                if order_to_update:
-                    # Записываем время прибытия в заказ
-                    order_to_update.time_window = f"Доставка к {final_time_str}"
 
-            # Добавляем данные в итоговый ответ для фронтенда
+            # Объявляем переменную времени для интерфейса
+            final_time_str = f"{v_info['current_time'] // 60:02d}:{v_info['current_time'] % 60:02d}"
+
+            # Добавляем данные в итоговый ответ
             result.append({
                 "vehicle_name": v_info['name'], 
                 "vehicle_id": v_id, 
@@ -553,7 +505,6 @@ def api_plan():
                 "arrival_time": final_time_str
             })
             
-        # КОММИТ ПОСЛЕ ЦИКЛА (когда все заказы и маршруты обновлены)
         db.session.commit()
             
         # 7. Завершаем задачу
@@ -590,11 +541,6 @@ def reset_plan():
         # 3. Удаляем логи задач и запросов
         RequestLog.query.delete()
         ProcessingJob.query.delete()
-        
-        # 4. Возвращаем заказам исходное время (чтобы они не были "Доставлено к...")
-        orders = Order.query.all()
-        for order in orders:
-            order.time_window = "08:00-20:00" # Исходная заглушка
             
         db.session.commit()
         return jsonify({"status": "success", "message": "План успешно сброшен!"})
