@@ -317,217 +317,168 @@ def api_validate():
 
 @app.route('/api/plan', methods=['POST'])
 def api_plan():
-    # 1. Создаем задачу в БД
     job = ProcessingJob(status='processing')
     db.session.add(job)
     db.session.commit()
     job_id = job.id
     
     try:
-        # 2. Достаем данные из базы
         orders = Order.query.all()
         vehicles = Vehicle.query.all()
         points = {p.name: [p.x_coord, p.y_coord] for p in Point.query.all()}
         
-        # 3. Загружаем настройки смены
         settings = load_data('settings.json')
-        shift_start_str = settings.get('shift_start', '08:00')
-        shift_end_str = settings.get('shift_end', '20:00')
+        shift_start_min = time_to_minutes(settings.get('shift_start', '08:00'))
         
-        def time_to_minutes(t_str):
-            h, m = map(int, t_str.split(':'))
-            return h * 60 + m
-
-        shift_start_min = time_to_minutes(shift_start_str)
-        shift_end_min = time_to_minutes(shift_end_str)
+        sorted_vehicles = sorted(vehicles, key=lambda v: v.capacity, reverse=True)
         
-        sorted_vehicles = sorted(vehicles, key=lambda v: (v.capacity, v.id), reverse=True)
-
-        # 4. Инициализируем машины
         vehicle_routes = {
             v.id: {
-                "name": v.name, 
-                "license_plate": v.license_plate, 
-                "capacity": v.capacity, 
-                "orders": [], 
-                "total_weight": 0,
-                "delivery_points": [],
+                "name": v.name, "license_plate": v.license_plate, "capacity": v.capacity, 
+                "orders": [], "total_weight": 0, "delivery_points": [], "pickup_points": [],
                 "current_time": shift_start_min
             } for v in sorted_vehicles
         }
         
-        AVG_SPEED_KMH = 40
-        LOAD_TIME_MIN = 15
         unassigned = []
         
-        # 5. Логика распределения (с учетом временных окон)
-        for order in orders:
-            # Парсим время заказа
+        def assign_order(order):
             try:
-                time_str = order.time_window.replace('.', ':')
-                window_parts = time_str.split('-')
-                order_start_min = time_to_minutes(window_parts[0].strip())
-                order_end_min = time_to_minutes(window_parts[1].strip())
+                parts = order.time_window.replace('.', ':').split('-')
+                order_end_min = time_to_minutes(parts[1].strip())
             except:
-                order_start_min = shift_start_min
-                order_end_min = shift_end_min
+                order_end_min = time_to_minutes('20:00')
 
             remaining_weight = order.cargo_weight
             
             while remaining_weight > 0:
-                assigned = False
+                best_v_id = None
+                max_free_space = 0
+                is_passing_by = False
                 
+                # 1. Ищем машину, которая УЖЕ едет в эту точку
                 for v_id, v_info in vehicle_routes.items():
                     free_space = v_info['capacity'] - v_info['total_weight']
-                    
-                    if free_space > 0:
-                        # Считаем время прибытия
-                        current_point_name = "склад"
-                        if v_info['delivery_points']:
-                            current_point_name = v_info['delivery_points'][-1]
-                        
-                        dist = 0
-                        if current_point_name in points and order.delivery_point in points:
-                            dist = calculate_distance(points[current_point_name], points[order.delivery_point])
-                        
-                        travel_time = int((dist / 60) * 60) 
-                        arrival_time = v_info['current_time'] + travel_time + 30 
-                        
-                        # Проверка временного окна
-                        if arrival_time > order_end_min:
-                            continue 
-                        
-                        if arrival_time < order_start_min:
-                            arrival_time = order_start_min + 30
-                        
-                        # Назначаем
-                        take_weight = min(remaining_weight, free_space)
-                        
-                        v_info['orders'].append({
-                            "order_id": order.id,
-                            "weight": take_weight,
-                            "delivery_point": order.delivery_point
-                        })
-                        v_info['total_weight'] += take_weight
-                        remaining_weight -= take_weight
-                        
-                        if order.delivery_point not in v_info['delivery_points']:
-                            v_info['delivery_points'].append(order.delivery_point)
-                        
-                        v_info['current_time'] = arrival_time
-                        assigned = True
-                        break
+                    if free_space >= remaining_weight:
+                        if order.delivery_point in v_info['delivery_points'] or order.pickup_point in v_info['pickup_points']:
+                            best_v_id = v_id
+                            max_free_space = free_space
+                            is_passing_by = True
+                            break
                 
-                if not assigned:
-                    unassigned.append({
-                        "order_id": order.id,
-                        "reason": f"Машина не успевает к временному окну {order.time_window} или не хватает места."
-                    })
-                    break
+                # 2. Если попутной нет, ищем самую большую свободную
+                if not is_passing_by:
+                    for v_id, v_info in vehicle_routes.items():
+                        free_space = v_info['capacity'] - v_info['total_weight']
+                        if free_space >= remaining_weight and free_space > max_free_space:
+                            best_v_id = v_id
+                            max_free_space = free_space
+                
+                # 3. Если не влезает целиком, дробим
+                if not best_v_id:
+                    for v_id, v_info in vehicle_routes.items():
+                        free_space = v_info['capacity'] - v_info['total_weight']
+                        if free_space > 0:
+                            max_free_space = free_space
+                            best_v_id = v_id
+                            break
+                
+                if best_v_id:
+                    v_info = vehicle_routes[best_v_id]
+                    take_weight = min(remaining_weight, max_free_space)
+                    
+                    v_info['orders'].append({"order_id": order.id, "weight": take_weight})
+                    v_info['total_weight'] += take_weight
+                    remaining_weight -= take_weight
+                    
+                    if order.pickup_point != "склад" and order.pickup_point not in v_info['pickup_points']:
+                        v_info['pickup_points'].append(order.pickup_point)
+                    if order.delivery_point not in v_info['delivery_points']:
+                        v_info['delivery_points'].append(order.delivery_point)
+                else:
+                    return False 
+            return True
 
-        # 6. Формируем результат
+        # 1. Сначала распределяем ВОЗВРАТЫ (они создают "якорные" маршруты)
+        return_orders = [o for o in orders if o.pickup_point != "склад"]
+        for order in sorted(return_orders, key=lambda x: x.cargo_weight, reverse=True):
+            if not assign_order(order):
+                unassigned.append({"order_id": order.id, "reason": "Не хватает места."})
+
+        # 2. Потом обычные заказы (они ищут попутные машины)
+        regular_orders = [o for o in orders if o.pickup_point == "склад"]
+        for order in regular_orders:
+            if not assign_order(order):
+                unassigned.append({"order_id": order.id, "reason": "Не хватает места."})
+
+        # 3. Формируем результат
         result = []
         for v_id, v_info in vehicle_routes.items():
             if not v_info['orders']:
                 continue
             
-            # --- АЛГОРИТМ БЛИЖАЙШЕГО СОСЕДА ---
-            unvisited_points = list(set(v_info['delivery_points'])) 
-            route_stops = ["склад"] 
-            current_point = "склад"
-            
-            while unvisited_points:
-                nearest_point = None
-                min_dist = float('inf')
-                
-                for point_name in unvisited_points:
-                    if current_point in points and point_name in points:
-                        dist = calculate_distance(points[current_point], points[point_name])
-                        if dist < min_dist:
-                            min_dist = dist
-                            nearest_point = point_name
-                            
-                if nearest_point:
-                    route_stops.append(nearest_point)
-                    unvisited_points.remove(nearest_point)
-                    current_point = nearest_point
-                else:
-                    break 
-            
+            # СТРОИМ МАРШРУТ: Склад -> Загрузки -> Доставки -> Склад
+            route_stops = ["склад"]
+            for p in v_info['pickup_points']:
+                if p != "склад" and p not in route_stops:
+                    route_stops.append(p)
+            for d in v_info['delivery_points']:
+                if d != "склад" and d not in route_stops:
+                    route_stops.append(d)
             route_stops.append("склад")
-            # -----------------------------------
+            
+            # СЧИТАЕМ ВЕС
+            load_at = {}
+            unload_at = {}
+            for o in v_info['orders']:
+                order_obj = db.session.get(Order, o['order_id'])
+                if order_obj:
+                    load_at[order_obj.pickup_point] = load_at.get(order_obj.pickup_point, 0) + o['weight']
+                    unload_at[order_obj.delivery_point] = unload_at.get(order_obj.delivery_point, 0) + o['weight']
 
+            current_load = 0
             route_details = []
             total_km = 0
             
-            weight_at_point = {}
-            for o in v_info['orders']:
-                pt = o['delivery_point']
-                weight_at_point[pt] = weight_at_point.get(pt, 0) + o['weight']
-            
             for i in range(len(route_stops) - 1):
-                p1_name = route_stops[i]
-                p2_name = route_stops[i+1]
+                p1, p2 = route_stops[i], route_stops[i+1]
                 
-                if p1_name in points and p2_name in points:
-                    dist = calculate_distance(points[p1_name], points[p2_name])
-                    total_km += dist
+                if p1 == "склад":
+                    current_load = load_at.get("склад", 0)
+                else:
+                    current_load -= unload_at.get(p1, 0)
+                    current_load += load_at.get(p1, 0)
                     
-                    cargo_at_this_leg = weight_at_point.get(p2_name, 0)
-                    if p2_name == "склад":
-                        cargo_at_this_leg = 0
-                        
+                if current_load < 0:
+                    current_load = 0
+
+                if p1 in points and p2 in points:
+                    dist = calculate_distance(points[p1], points[p2])
+                    total_km += dist
                     route_details.append({
-                        "from": p1_name, 
-                        "to": p2_name, 
-                        "distance": dist,
-                        "weight": cargo_at_this_leg
+                        "from": p1, "to": p2, "distance": dist, "weight": current_load
                     })
-            
-            # --- СОХРАНЕНИЕ МАРШРУТА В БАЗУ ДАННЫХ ---
+
             new_route = Route(vehicle_id=v_id, total_distance=total_km, job_id=job_id)
             db.session.add(new_route)
             db.session.flush()
+            for idx, stop in enumerate(route_stops):
+                db.session.add(RouteStop(route_id=new_route.id, point_name=stop, sequence=idx))
 
-            for seq_index, stop_name in enumerate(route_stops):
-                db.session.add(RouteStop(route_id=new_route.id, point_name=stop_name, sequence=seq_index))
-
-            # Объявляем переменную времени для интерфейса
-            final_time_str = f"{v_info['current_time'] // 60:02d}:{v_info['current_time'] % 60:02d}"
-
-            # Добавляем данные в итоговый ответ
+            final_time = f"{v_info['current_time'] // 60:02d}:{v_info['current_time'] % 60:02d}"
             result.append({
-                "vehicle_name": v_info['name'], 
-                "vehicle_id": v_id, 
-                "license_plate": v_info['license_plate'],
-                "route_details": route_details, 
-                "total_km": total_km,
-                "arrival_time": final_time_str
+                "vehicle_name": v_info['name'], "vehicle_id": v_id, "license_plate": v_info['license_plate'],
+                "route_details": route_details, "total_km": total_km, "arrival_time": final_time
             })
-            
+
         db.session.commit()
-            
-        # 7. Завершаем задачу
-        job = db.session.get(ProcessingJob, job_id)
         job.status = 'success'
         job.end_time = datetime.utcnow()
-        
-        db.session.add(RequestLog(action_type='plan', payload=json.dumps({
-            "job_id": job_id, "routes_count": len(result), "unassigned_count": len(unassigned)
-        }, ensure_ascii=False)))
-        
         db.session.commit()
         
         return jsonify({"status": "success", "plan": result, "unassigned": unassigned})
-        
     except Exception as e:
         db.session.rollback()
-        job = db.session.get(ProcessingJob, job_id)
-        if job:
-            job.status = 'error'
-            job.error_code = str(e)
-            job.end_time = datetime.utcnow()
-            db.session.commit()
         return jsonify({"status": "error", "message": str(e)}), 500
 
 @app.route('/api/reset', methods=['POST'])
