@@ -2,11 +2,15 @@
 // СТРАНИЦА: План по машинам
 // ==========================================
 
-document.addEventListener('DOMContentLoaded', function () {
-    if (document.getElementById('plan-result')) {
-        loadLatestPlan();
-    }
-});
+function escapeHtml(text) {
+    if (!text) return '';
+    return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
 
 /**
  * Рендерит план в HTML. Возвращает строку.
@@ -19,19 +23,9 @@ function buildPlanHtml(plan) {
     let html = '<h3>План по автомобилям</h3>';
     plan.forEach(vehicle => {
         html += `<div style="margin-bottom: 20px; border: 1px solid #ccc; padding: 15px; border-radius: 5px; background: #fff;">
-                    <h4 style="margin-top: 0; color: #2c3e50;">${escapeHtml(vehicle.vehicle_name)} [${escapeHtml(vehicle.license_plate)}]</h4>`;
-        
-        // Вывод взятых заказов
-        if (vehicle.orders && vehicle.orders.length > 0) {
-            html += `<div style="margin-bottom: 10px; background: #e8f8f5; padding: 10px; border-radius: 3px; border-left: 4px solid #1abc9c;">
-                        <strong>Взятые заказы:</strong> `;
-            vehicle.orders.forEach(o => {
-                html += `<span style="display:inline-block; margin-right: 15px;">
-                            Заказ #${o.order_id} <strong>(${o.weight} кг)</strong> в ${escapeHtml(o.delivery_point)}
-                         </span>`;
-            });
-            html += `</div>`;
-        }
+                    <h4 style="margin-top: 0; color: #2c3e50;">
+                        ${escapeHtml(vehicle.vehicle_name)} [${escapeHtml(vehicle.license_plate)}]
+                    </h4>`;
 
         // Таблица маршрута
         html += `<table style="width:100%; margin-bottom: 10px; border-collapse: collapse;">
@@ -40,24 +34,41 @@ function buildPlanHtml(plan) {
                         <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Куда</th>
                         <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Расстояние</th>
                         <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Груз на борту</th>
+                        <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Загрузка / Выгрузка</th>
                     </tr>`;
         
         vehicle.route_details.forEach(seg => {
             let weightStyle = seg.weight > 0 ? 'color: #27ae60; font-weight: bold;' : 'color: #999;';
             let weightText = seg.weight > 0 ? `${seg.weight} кг` : '—';
+            
+            let loadText = seg.load_amount > 0 ? `<span style="color: green;">+${seg.load_amount} кг</span>` : '';
+            let unloadText = seg.unload_amount > 0 ? `<span style="color: red;">-${seg.unload_amount} кг</span>` : '';
+            let actionText = (loadText || unloadText) ? `${loadText} ${unloadText}` : '—';
 
             html += `<tr>
                         <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(seg.from)}</td>
                         <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(seg.to)}</td>
                         <td style="padding: 8px; border-bottom: 1px solid #eee;">${seg.distance} км</td>
                         <td style="padding: 8px; border-bottom: 1px solid #eee; ${weightStyle}">${weightText}</td>
-                     </tr>`;
+                        <td style="padding: 8px; border-bottom: 1px solid #eee;">${actionText}</td>
+                    </tr>`;
         });
         
-        html += `</table>
-                 <div style="font-weight: bold; color: #e67e22;">Общий пробег: ${vehicle.total_km} км</div>
-                 <div style="font-weight: bold; color: #2980b9; margin-top: 5px;">Время возвращения: ${vehicle.arrival_time || '—'}</div>
-                 </div>`;
+        html += `</table>`;
+
+        // Итоги (ТЗ 8.3: сравнение алгоритмов)
+        html += `<div style="display: flex; gap: 20px; flex-wrap: wrap; margin-top: 10px;">`;
+        html += `<div style="font-weight: bold; color: #e67e22;">Общий пробег: ${vehicle.total_km} км</div>`;
+        
+        if (vehicle.total_km_greedy !== undefined && vehicle.total_km_improved !== undefined) {
+            let saved = (vehicle.total_km_greedy - vehicle.total_km_improved).toFixed(1);
+            html += `<div style="color: #8e44ad; font-size: 0.9em;">
+                        (Жадный: ${vehicle.total_km_greedy} км → Улучшенный: ${vehicle.total_km_improved} км, экономия ${saved} км)
+                     </div>`;
+        }
+        
+        html += `<div style="font-weight: bold; color: #2980b9;">Время возвращения: ${vehicle.arrival_time || '—'}</div>`;
+        html += `</div></div>`;
     });
     return html;
 }
@@ -101,7 +112,7 @@ async function calculatePlan() {
             let uHtml = `<div style="background: #f8d7da; color: #721c24; padding: 15px; border-radius: 5px; margin-top: 20px;">
                             <h4>Не удалось распределить:</h4><ul>`;
             data.unassigned.forEach(item => {
-                uHtml += `<li><strong>Заказ #${item.order_id}:</strong> ${item.reason}</li>`;
+                uHtml += `<li><strong>Заказ #${item.order_id}:</strong> ${escapeHtml(item.reason)}</li>`;
             });
             uHtml += `</ul></div>`;
             unassignedDiv.innerHTML = uHtml;
@@ -147,13 +158,14 @@ async function savePlan() {
         return;
     }
     
+    // Сохраняем именно HTML (для простоты), но можно переделать на JSON
     const planHtml = planDiv.innerHTML;
     
     try {
         const response = await fetch('/api/plan/save', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ plan: planHtml }) // Сохраняем HTML как строку
+            body: JSON.stringify({ plan: planHtml })
         });
         const data = await response.json();
 
@@ -166,6 +178,7 @@ async function savePlan() {
         alert('Ошибка сети: ' + e.message);
     }
 }
+
 async function showSavedPlans() {
     const planDiv = document.getElementById('plan-result');
     planDiv.innerHTML = 'Загрузка истории...';
@@ -188,7 +201,6 @@ async function showSavedPlans() {
         });
         planDiv.innerHTML = html;
         
-        // Сохраняем данные в глобальную переменную для быстрого доступа
         window.savedPlansData = data.saved_plans;
 
     } catch (e) {

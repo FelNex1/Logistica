@@ -15,18 +15,18 @@ async function loadPointsForSelect() {
             const pickupSelect = document.getElementById('o-pickup');
             const deliverySelect = document.getElementById('o-delivery');
             
-            // Очищаем (кроме склада для pickup)
-            deliverySelect.innerHTML = '<option value="">Выберите точку...</option>';
+            // Очищаем, оставляя только «склад» в pickup
+            pickupSelect.innerHTML = '<option value="склад">склад</option>';
+            // В delivery «склад» тоже нужен — для возвратов
+            deliverySelect.innerHTML = '<option value="">Выберите точку...</option><option value="склад">склад</option>';
             
             for (const pointName in data.points) {
                 if (pointName !== 'склад') {
-                    // Добавляем в "Откуда"
                     const opt1 = document.createElement('option');
                     opt1.value = pointName;
                     opt1.textContent = pointName;
                     pickupSelect.appendChild(opt1);
                     
-                    // Добавляем в "Куда"
                     const opt2 = document.createElement('option');
                     opt2.value = pointName;
                     opt2.textContent = pointName;
@@ -38,6 +38,14 @@ async function loadPointsForSelect() {
         console.error("Ошибка загрузки точек:", e);
     }
 }
+
+// ---------- Вспомогательная обёртка ----------
+async function api(url, options = {}) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    return { ok: response.ok, data };
+}
+
 // ---------- Проверка данных ----------
 async function checkData() {
     const resultDiv = document.getElementById('result');
@@ -107,6 +115,10 @@ function submitOrder() {
         alert("Ошибка: Выберите точки загрузки и доставки!");
         return;
     }
+    if (pickup === delivery) {
+        alert("Ошибка: Точка загрузки и доставки не могут совпадать!");
+        return;
+    }
     if (isNaN(weight) || weight <= 0) {
         alert("Ошибка: Вес должен быть положительным числом!");
         return;
@@ -115,20 +127,12 @@ function submitOrder() {
     const startTime = document.getElementById('o-time-start').value;
     const endTime = document.getElementById('o-time-end').value;
 
-    if (!pickup || !delivery) {
-        alert("Ошибка: Выберите точки загрузки и доставки!");
-        return;
-    }
     if (!startTime || !endTime) {
         alert("Ошибка: Укажите время доставки!");
         return;
     }
     if (startTime >= endTime) {
         alert("Ошибка: Время окончания должно быть позже времени начала!");
-        return;
-    }
-    if (isNaN(weight) || weight <= 0) {
-        alert("Ошибка: Вес должен быть положительным числом!");
         return;
     }
 
@@ -151,6 +155,10 @@ function submitOrder() {
         } else {
             alert('Ошибка: ' + res.message);
         }
+    })
+    .catch(err => {
+        console.error(err);
+        alert('Ошибка при отправке данных на сервер');
     });
 }
 
@@ -179,34 +187,21 @@ function submitVehicle() {
         alert("Ошибка: Грузоподъемность должна быть больше нуля!");
         return;
     }
-    // Приводим к верхнему регистру сразу
+
     let plate = document.getElementById('v-plate').value.trim().toUpperCase();
 
-    if (!name) {
-        alert("Ошибка: Введите название автомобиля!");
-        return;
-    }
-
-    // Словарь для замены русских букв на английские
     const rusToEng = {
         'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 
         'Н': 'H', 'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 
         'У': 'Y', 'Х': 'X'
     };
-    
-    // Заменяем буквы
     plate = plate.split('').map(char => rusToEng[char] || char).join('');
 
-    // Проверка формата английского номера
-    const plateRegex = /^[A-Z]{1}\d{3}[A-Z]{2}\d{2,3}$/;
+    // Без региона: 1 буква, 3 цифры, 2 буквы (A123BC)
+    const plateRegex = /^[A-Z]\d{3}[A-Z]{2}$/;
     
     if (!plateRegex.test(plate)) {
-        alert("Ошибка: Неверный формат госномера. Введите в формате А123ВС77 (строчные буквы автоматически станут заглавными).");
-        return;
-    }
-
-    if (isNaN(capacity) || capacity <= 0) {
-        alert("Ошибка: Грузоподъемность должна быть положительным числом!");
+        alert("Ошибка: Неверный формат госномера. Введите в формате А123ВС (без региона).");
         return;
     }
 
@@ -235,7 +230,7 @@ function submitVehicle() {
     });
 }
 
-// ---------- Удаление машины (в старом коде не было!) ----------
+// ---------- Удаление машины ----------
 async function deleteVehicle(id) {
     if (!confirm('Удалить этот автомобиль?')) return;
     try {
