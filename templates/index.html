@@ -4,10 +4,18 @@
     <div id="add-order-form" style="display: none; background: #fff; padding: 20px; margin-bottom: 20px; border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,0.1);">
     <h3>Новый заказ</h3>
     <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
-        <input type="text" id="o-pickup" placeholder="Откуда" value="склад" style="padding: 5px;">
-        <input type="text" id="o-delivery" placeholder="Куда (A, B...)" style="padding: 5px;">
         
-        <!-- ПОЛЯ ВРЕМЕНИ -->
+        <!-- Откуда (Склад всегда есть) -->
+        <select id="o-pickup" style="padding: 5px;">
+            <option value="склад">склад</option>
+        </select>
+
+        <!-- Куда (Загрузится через JS) -->
+        <select id="o-delivery" style="padding: 5px;">
+            <option value="">Загрузка...</option>
+        </select>
+        
+        <!-- Время -->
         <div style="display: flex; align-items: center; gap: 5px; background: #f0f0f0; padding: 5px; border-radius: 3px;">
             <span>с</span>
             <input type="time" id="o-time-start" min="08:00" max="20:00" required style="padding: 5px; border: 1px solid #ccc;">
@@ -83,7 +91,6 @@
 
     <div style="text-align: center; margin-top: 20px;">
         <button class="btn" onclick="checkData()">Проверить данные</button>
-        <button class="btn" style="background-color: #8e44ad; margin-left: 10px;" onclick="showHistory()">История запросов</button>
 
         <div id="result" style="display: none; max-width: 500px; margin: 20px auto;"></div>
 

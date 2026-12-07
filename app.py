@@ -3,6 +3,7 @@ from flask_sqlalchemy import SQLAlchemy
 import json
 import os
 import math
+import re
 from datetime import datetime
 
 app = Flask(__name__)
@@ -238,6 +239,12 @@ def save_coordinates():
 def add_order():
     data = request.json
     try:
+        # --- 1. ПРОВЕРКА ВЕСА ---
+        weight = data.get('weight', 0)
+        if weight <= 0:
+            return jsonify({"status": "error", "message": "Вес груза должен быть положительным числом!"}), 400
+
+        # --- 2. ПРОВЕРКА ВРЕМЕНИ ---
         time_str = (data.get('time') or '').strip().replace('.', ':')
         if '-' not in time_str:
             return jsonify({"status": "error", "message": "Неверный формат времени. Ожидается ЧЧ:ММ-ЧЧ:ММ"}), 400
@@ -251,10 +258,35 @@ def add_order():
         if end_min > time_to_minutes('20:00') or start_min < time_to_minutes('08:00'):
             return jsonify({"status": "error", "message": "Время доставки должно быть в пределах смены (08:00 - 20:00)"}), 400
 
-        db.session.add(Order(pickup_point=data['pickup'], delivery_point=data['delivery'],
-                             time_window=time_str, cargo_weight=data['weight']))
+        # --- 3. ПРОВЕРКА ТОЧЕК ---
+        pickup_name = data['pickup'].strip()
+        delivery_name = data['delivery'].strip()
+
+        # Проверяем, есть ли точка загрузки в базе (если это не "склад")
+        if pickup_name.lower() != "склад":
+            if not Point.query.filter_by(name=pickup_name).first():
+                return jsonify({
+                    "status": "error", 
+                    "message": f"Ошибка: Точки загрузки '{pickup_name}' нет на карте! Сначала добавьте её во вкладке 'Ограничения и координаты'."
+                }), 400
+
+        # Проверяем, есть ли точка доставки в базе
+        if not Point.query.filter_by(name=delivery_name).first():
+            return jsonify({
+                "status": "error", 
+                "message": f"Ошибка: Точки доставки '{delivery_name}' нет на карте! Сначала добавьте её во вкладке 'Ограничения и координаты'."
+            }), 400
+
+        # --- 4. СОХРАНЕНИЕ ---
+        db.session.add(Order(
+            pickup_point=pickup_name, 
+            delivery_point=delivery_name,
+            time_window=time_str, 
+            cargo_weight=weight
+        ))
         db.session.commit()
         return jsonify({"status": "success", "message": "Заказ добавлен!"})
+        
     except Exception as e:
         db.session.rollback()
         return jsonify({"status": "error", "message": str(e)}), 400
@@ -281,13 +313,56 @@ def delete_vehicle(vehicle_id):
 def add_vehicle():
     data = request.json
     try:
-        db.session.add(Vehicle(name=data['name'], license_plate=data['license_plate'], capacity=data['capacity']))
+        # 1. Проверка названия и грузоподъемности
+        name = data.get('name', '').strip()
+        capacity = data.get('capacity', 0)
+
+        if not name:
+            return jsonify({"status": "error", "message": "Название автомобиля не может быть пустым."}), 400
+        if capacity <= 0:
+            return jsonify({"status": "error", "message": "Грузоподъемность должна быть больше нуля."}), 400
+
+        # 2. Приводим к верхнему регистру и убираем пробелы
+        plate = data['license_plate'].strip().upper()
+        
+        # 3. Словарь для замены русских букв на английские аналоги
+        rus_to_eng = {
+            'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 
+            'Н': 'H', 'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 
+            'У': 'Y', 'Х': 'X'
+        }
+        
+        # 4. Заменяем все русские буквы на английские
+        eng_plate = ""
+        for char in plate:
+            if char in rus_to_eng:
+                eng_plate += rus_to_eng[char]
+            else:
+                eng_plate += char
+        
+        # 5. Проверяем английский номер по формату (1 буква, 3 цифры, 2 буквы, 2-3 цифры)
+        import re
+        pattern = r'^[A-Z]{1}\d{3}[A-Z]{2}\d{2,3}$'
+        
+        if not re.match(pattern, eng_plate):
+            return jsonify({
+                "status": "error", 
+                "message": "Неверный формат госномера. Используйте формат А123ВС77 (можно вводить русские или английские буквы)."
+            }), 400
+
+        # 6. Сохраняем в базу
+        db.session.add(Vehicle(
+            name=name, 
+            license_plate=eng_plate, 
+            capacity=capacity
+        ))
         db.session.commit()
         return jsonify({"status": "success", "message": "Машина добавлена!"})
+        
     except Exception as e:
         db.session.rollback()
         return jsonify({"status": "error", "message": str(e)}), 400
-
+    
 @app.route('/api/validate', methods=['POST'])
 def api_validate():
     orders = Order.query.all()

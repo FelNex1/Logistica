@@ -96,11 +96,6 @@ async function calculatePlan() {
 
         planDiv.innerHTML = buildPlanHtml(data.plan);
 
-        // Кнопка возврата к заказам
-        planDiv.innerHTML += `<div style="text-align: center; margin-top: 20px;">
-                    <button class="btn" onclick="window.location.href='/'">Вернуться к заказам (обновить время)</button>
-                 </div>`;
-
         // Вывод нераспределенных
         if (data.unassigned && data.unassigned.length > 0) {
             let uHtml = `<div style="background: #f8d7da; color: #721c24; padding: 15px; border-radius: 5px; margin-top: 20px;">
