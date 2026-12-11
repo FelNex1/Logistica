@@ -1,13 +1,50 @@
 {% extends "base.html" %}
 {% block content %}
-    <div class="panel" style="margin: 20px;">
-        <h2>Отчёт о нарушениях и длине маршрутов</h2>
-        <button class="btn" style="background-color: #3498db;" onclick="loadReport()">Обновить отчёт</button>
-
-        <div id="report-result" style="margin-top: 20px;">
-            <p>Тут будет выводиться итоговый отчет.</p>
+<div class="panel" style="margin: 20px;">
+    <h2>Отчёт о нарушениях и длине маршрутов</h2>
+    
+    <!-- Карточки со статистикой -->
+    <div style="display: flex; gap: 15px; margin-bottom: 20px; flex-wrap: wrap;">
+        <div style="flex: 1; background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); text-align: center;">
+            <div style="font-weight: bold; color: #666;">Всего заказов</div>
+            <div id="stat-total" style="font-size: 24px; font-weight: bold;">—</div>
+        </div>
+        <div style="flex: 1; background: #d4edda; padding: 15px; border-radius: 8px; text-align: center;">
+            <div style="font-weight: bold; color: #155724;">Распределено</div>
+            <div id="stat-dist" style="font-size: 24px; font-weight: bold; color: #155724;">—</div>
+        </div>
+        <div style="flex: 1; background: #f8d7da; padding: 15px; border-radius: 8px; text-align: center;">
+            <div style="font-weight: bold; color: #721c24;">Не распределено</div>
+            <div id="stat-unassigned" style="font-size: 24px; font-weight: bold; color: #721c24;">—</div>
+        </div>
+        <div style="flex: 1; background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); text-align: center;">
+            <div style="font-weight: bold; color: #666;">Суммарный пробег</div>
+            <div id="stat-km" style="font-size: 24px; font-weight: bold;">—</div>
+        </div>
+        <div style="flex: 1; background: #f8d7da; padding: 15px; border-radius: 8px; text-align: center;">
+            <div style="font-weight: bold; color: #721c24;">Нарушений</div>
+            <div id="stat-violations" style="font-size: 24px; font-weight: bold; color: #721c24;">—</div>
         </div>
     </div>
+
+    <!-- Таблица нарушений -->
+    <h3>Нарушения ограничений</h3>
+    <div id="violations-table" style="background: #fff; padding: 15px; border-radius: 8px; margin-bottom: 20px; min-height: 80px;">
+        <p>Загрузка данных...</p>
+    </div>
+
+    <!-- Таблица маршрутов -->
+    <h3>Длина маршрутов по машинам</h3>
+    <table style="width: 100%; background: #fff; border-collapse: collapse; border-radius: 8px; overflow: hidden;">
+        <tr style="background: #f8f9fa;">
+            <th style="padding: 12px; text-align: left;">Машина</th>
+            <th style="padding: 12px; text-align: left;">Пробег, км</th>
+        </tr>
+        <tbody id="routes-table-body">
+            <tr><td colspan="2" style="padding: 12px; text-align: center; color: #999;">Загрузка...</td></tr>
+        </tbody>
+    </table>
+</div>
 {% endblock %}
 
 {% block scripts %}

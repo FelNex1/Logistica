@@ -36,3 +36,34 @@ function showMessage(container, text, type = 'success', autoHideMs = 0) {
         setTimeout(() => { container.style.display = 'none'; }, autoHideMs);
     }
 }
+// --- СИСТЕМА РОЛЕЙ ---
+document.addEventListener('DOMContentLoaded', function() {
+    const roleSelector = document.getElementById('role-selector');
+    if (roleSelector) {
+        // Загружаем сохраненную роль (по умолчанию Логист)
+        const savedRole = localStorage.getItem('userRole') || 'logist';
+        roleSelector.value = savedRole;
+        applyRolePermissions(savedRole);
+    }
+});
+
+function changeRole(role) {
+    localStorage.setItem('userRole', role);
+    applyRolePermissions(role);
+}
+
+function applyRolePermissions(role) {
+    // Находим все кнопки удаления (крестики) и кнопки сброса
+    const deleteButtons = document.querySelectorAll('button[onclick^="delete"]');
+    const resetButtons = document.querySelectorAll('button[onclick="resetPlan()"]');
+    
+    // Если роль НЕ Логист, скрываем опасные кнопки
+    if (role !== 'logist') {
+        deleteButtons.forEach(btn => btn.style.display = 'none');
+        resetButtons.forEach(btn => btn.style.display = 'none');
+    } else {
+        // Если Логист — показываем кнопки обратно
+        deleteButtons.forEach(btn => btn.style.display = 'inline-block');
+        resetButtons.forEach(btn => btn.style.display = 'inline-block');
+    }
+}

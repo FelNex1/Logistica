@@ -9,7 +9,14 @@
 
     <div class="header">
         <h1>Планирование автомобильных перевозок</h1>
-        <div class="role">Роль: Логист</div>
+        <div class="role" style="display: flex; align-items: center; gap: 10px;">
+    <span>Роль:</span>
+    <select id="role-selector" onchange="changeRole(this.value)" style="padding: 5px; border-radius: 3px; border: none; font-weight: bold; cursor: pointer;">
+        <option value="logist">Логист</option>
+        <option value="dispatcher">Диспетчер</option>
+        <option value="teacher">Преподаватель</option>
+    </select>
+</div>
     </div>
 
     <div class="tabs">

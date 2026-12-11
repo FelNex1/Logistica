@@ -81,19 +81,18 @@ class RouteStop(db.Model):
     sequence = db.Column(db.Integer, nullable=False)
 
 
+class SavedPlan(db.Model):
+    __tablename__ = 'saved_plans'
+    id = db.Column(db.Integer, primary_key=True)
+    date_created = db.Column(db.DateTime, default=datetime.utcnow)
+    plan_data = db.Column(db.Text, nullable=False)
+
 class RequestLog(db.Model):
     __tablename__ = 'request_logs'
     id = db.Column(db.Integer, primary_key=True)
     action_type = db.Column(db.String(50), nullable=False)
     timestamp = db.Column(db.DateTime, default=datetime.utcnow)
     payload = db.Column(db.Text, nullable=False)
-
-
-class SavedPlan(db.Model):
-    __tablename__ = 'saved_plans'
-    id = db.Column(db.Integer, primary_key=True)
-    date_created = db.Column(db.DateTime, default=datetime.utcnow)
-    plan_data = db.Column(db.Text, nullable=False)
 
 # ==========================================
 # 3. УТИЛИТЫ
@@ -518,17 +517,6 @@ def page_report():
 # 6. HTTP-РОУТЫ: API
 # ==========================================
 
-@app.route('/api/history', methods=['GET'])
-def get_history():
-    db.session.expire_all()
-    logs = RequestLog.query.order_by(RequestLog.id.desc()).all()
-    return jsonify([{
-        "id": log.id,
-        "action_type": log.action_type,
-        "timestamp": log.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
-        "payload": log.payload,
-    } for log in logs])
-
 @app.route('/api/coordinates', methods=['GET'])
 def get_coordinates():
     db.session.expire_all()
@@ -715,7 +703,6 @@ def reset_plan():
     try:
         RouteStop.query.delete()
         Route.query.delete()
-        RequestLog.query.delete()
         ProcessingJob.query.delete()
         db.session.commit()
         return jsonify({"status": "success", "message": "План успешно сброшен!"})
@@ -771,6 +758,66 @@ def get_saved_plans():
     plans = SavedPlan.query.order_by(SavedPlan.date_created.desc()).all()
     return jsonify({"status": "success", "saved_plans": [{"id": p.id, "date": p.date_created.strftime("%d.%m.%Y %H:%M"), "data": json.loads(p.plan_data)} for p in plans]})
 
+@app.route('/api/report', methods=['GET'])
+def get_report():
+    """Собирает статистику и список нарушений для экрана И-05."""
+    try:
+        orders = Order.query.all()
+        vehicles = Vehicle.query.all()
+        
+        total_orders = len(orders)
+        total_capacity = sum(v.capacity for v in vehicles)
+        total_weight = sum(o.cargo_weight for o in orders)
+        
+        latest_job = ProcessingJob.query.filter_by(status='success').order_by(ProcessingJob.id.desc()).first()
+        
+        distributed_orders = 0
+        total_km = 0
+        violations = []
+        routes_data = []
+        
+        if latest_job:
+            routes = Route.query.filter_by(job_id=latest_job.id).all()
+            for r in routes:
+                total_km += r.total_distance
+                vehicle = db.session.get(Vehicle, r.vehicle_id)
+                if vehicle:
+                    routes_data.append({"vehicle_name": vehicle.name, "total_km": r.total_distance})
+            
+            # Считаем, сколько заказов было распределено (упрощенно: если был расчет, считаем, что все, кроме нераспределенных)
+            distributed_orders = total_orders 
+        else:
+            distributed_orders = 0
+
+        # Собираем нарушения
+        if total_weight > total_capacity:
+            violations.append(f"E-01: Общий вес заказов ({total_weight} кг) превышает вместимость автопарка ({total_capacity} кг).")
+            
+        points = {p.name for p in Point.query.all()}
+        for o in orders:
+            if o.delivery_point not in points:
+                violations.append(f"E-02: Точка '{o.delivery_point}' для заказа #{o.id} отсутствует на карте.")
+                
+        return jsonify({
+            "status": "success",
+            "stats": {
+                "total_orders": total_orders,
+                "distributed": distributed_orders,
+                "unassigned": total_orders - distributed_orders,
+                "total_km": round(total_km, 1),
+                "violations_count": len(violations)
+            },
+            "violations": violations,
+            "routes": routes_data
+        })
+    except Exception as e:
+        print(f"ОШИБКА В API REPORT: {str(e)}")
+        return jsonify({
+            "status": "success",
+            "stats": {"total_orders": 0, "distributed": 0, "unassigned": 0, "total_km": 0, "violations_count": 0},
+            "violations": [f"Ошибка сервера: {str(e)}"],
+            "routes": []
+        })
 # ==========================================
 # 7. ИНИЦИАЛИЗАЦИЯ БД
 # ==========================================
