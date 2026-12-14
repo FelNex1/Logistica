@@ -22,9 +22,10 @@ function buildPlanHtml(plan) {
 
     let html = '<h3>План по автомобилям</h3>';
     plan.forEach(vehicle => {
-        html += `<div style="margin-bottom: 20px; border: 1px solid #ccc; padding: 15px; border-radius: 5px; background: #fff;">
-                    <h4 style="margin-top: 0; color: #2c3e50;">
-                        ${escapeHtml(vehicle.vehicle_name)} [${escapeHtml(vehicle.license_plate)}]
+        html += `<div style="margin-bottom: 20px; border: 1px solid #e1e4e8; padding: 15px; border-radius: 8px; background: #ffffff; box-shadow: 0 2px 5px rgba(0,0,0,0.02);">
+                    <h4 style="margin-top: 0; color: #2c3e50; border-bottom: 1px solid #eee; padding-bottom: 10px; font-size: 16px;">
+                        ${escapeHtml(vehicle.vehicle_name)} 
+                        <span style="color: #7f8c8d; font-weight: normal; font-size: 14px;">[${escapeHtml(vehicle.license_plate)}]</span>
                     </h4>`;
 
         // Таблица маршрута
@@ -150,33 +151,49 @@ async function resetPlan() {
         if (planDiv) planDiv.innerHTML = `<div class="error">Ошибка сети: ${e.message}</div>`;
     }
 }
-
-async function savePlan() {
+function downloadPDF() {
     const planDiv = document.getElementById('plan-result');
-    if (!planDiv || planDiv.innerHTML.includes('Нет рассчитанных')) {
+    const unassignedDiv = document.getElementById('unassigned-result');
+    
+    // Проверяем, есть ли что скачивать
+    if (!planDiv || planDiv.innerHTML.includes('Нет рассчитанных') || planDiv.innerHTML === '') {
         alert('Сначала рассчитайте план!');
         return;
     }
-    
-    // Сохраняем именно HTML (для простоты), но можно переделать на JSON
-    const planHtml = planDiv.innerHTML;
-    
-    try {
-        const response = await fetch('/api/plan/save', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ plan: planHtml })
-        });
-        const data = await response.json();
 
-        if (data.status === 'success') {
-            alert('План успешно сохранен в базу данных!');
-        } else {
-            alert('Ошибка: ' + data.message);
-        }
-    } catch (e) {
-        alert('Ошибка сети: ' + e.message);
+    // Создаем временный контейнер, чтобы красиво оформить PDF
+    const pdfContainer = document.createElement('div');
+    pdfContainer.style.padding = '20px';
+    pdfContainer.style.background = '#fff';
+    
+    // Добавляем заголовок
+    pdfContainer.innerHTML = `
+        <div style="text-align: center; margin-bottom: 20px;">
+            <h2 style="margin: 0; color: #2c3e50;">План автомобильных перевозок</h2>
+            <p style="margin: 5px 0; color: #7f8c8d;">Дата формирования: ${new Date().toLocaleString('ru-RU')}</p>
+        </div>
+    `;
+    
+    // Копируем сам план (без кнопок)
+    pdfContainer.innerHTML += planDiv.innerHTML;
+    
+    // Если есть нераспределенные заказы, тоже добавляем
+    if (unassignedDiv && unassignedDiv.innerHTML !== '') {
+        pdfContainer.innerHTML += '<hr style="margin: 20px 0;">';
+        pdfContainer.innerHTML += unassignedDiv.innerHTML;
     }
+
+    // Настройки генерации PDF
+    const opt = {
+        margin:       10,
+        filename:     'План_перевозок.pdf',
+        image:        { type: 'jpeg', quality: 0.98 },
+        html2canvas:  { scale: 2 }, // Высокое качество
+        jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' } // А4, книжная
+    };
+
+    // Запускаем генерацию и скачивание
+    html2pdf().set(opt).from(pdfContainer).save();
 }
 
 async function showSavedPlans() {

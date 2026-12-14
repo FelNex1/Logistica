@@ -270,28 +270,29 @@ def compute_arrival_times(route_stops, points, shift_start_min, has_warehouse_pi
     return arrivals
 
 def build_plan(orders, vehicles, points, shift_start_min):
+    """
+    Пятиступенчатый алгоритм планирования (согласно ТЗ):
+    1. Сортировка машин по вместимости и заказов по весу.
+    2. Первичное распределение (жадный алгоритм с дроблением).
+    3. Построение начального маршрута (жадный метод ближайшего соседа).
+    4. Оптимизация маршрута (метод 2-opt с проверкой временных окон).
+    5. Формирование итогового результата.
+    """
+    
+    # ШАГ 1. Сортировка
     sorted_vehicles = sorted(vehicles, key=lambda v: v.capacity, reverse=True)
-
     vehicle_state = {
         v.id: {
-            "name": v.name,
-            "license_plate": v.license_plate,
-            "capacity": v.capacity,
-            "orders": [],
-            "tasks": [],
-            "estimated_end": shift_start_min,
-            "total_weight": 0,
-            "delivery_points": [],
-            "pickup_points": [],
-        }
-        for v in sorted_vehicles
+            "name": v.name, "license_plate": v.license_plate, "capacity": v.capacity,
+            "orders": [], "tasks": [], "estimated_end": shift_start_min,
+            "total_weight": 0, "delivery_points": [], "pickup_points": [],
+        } for v in sorted_vehicles
     }
-
     unassigned = []
 
     def assign_order(order):
+        # Возвраты распределяем первыми, чтобы они заняли большие машины
         remaining_weight = order.cargo_weight
-
         try:
             _, end_s = order.time_window.replace('.', ':').split('-')
             order_end_min = time_to_minutes(end_s.strip())
@@ -308,6 +309,7 @@ def build_plan(orders, vehicles, points, shift_start_min):
                 if free_space <= 0:
                     continue
 
+                # Оценка времени прибытия
                 if v_info['tasks']:
                     last_point = v_info['tasks'][-1]['delivery']
                     start_pt = points.get(last_point, points.get(WAREHOUSE))
@@ -324,170 +326,129 @@ def build_plan(orders, vehicles, points, shift_start_min):
                 estimated_arrival = base_time + leg1 + leg2
 
                 if estimated_arrival > order_end_min:
-                    continue
+                    continue # Машина не успевает
 
                 candidates.append((v_id, free_space, estimated_arrival))
 
             if not candidates:
                 return False
 
-            passing = [
-                c for c in candidates
-                if order.delivery_point in vehicle_state[c[0]]['delivery_points']
-                or order.pickup_point in vehicle_state[c[0]]['pickup_points']
-            ]
-            if passing:
-                best_v_id, max_free_space, _ = max(passing, key=lambda c: c[1])
-            else:
-                best_v_id, max_free_space, _ = max(candidates, key=lambda c: c[1])
+            # Выбираем лучшую машину (если едет в ту же точку — приоритет)
+            passing = [c for c in candidates if order.delivery_point in vehicle_state[c[0]]['delivery_points']]
+            best_v_id, max_free_space, _ = max(passing if passing else candidates, key=lambda c: c[1])
 
+            # ШАГ 2. Распределение
             v_info = vehicle_state[best_v_id]
             take_weight = min(remaining_weight, max_free_space)
-
             v_info['orders'].append({"order_id": order.id, "weight": take_weight})
             v_info['total_weight'] += take_weight
             remaining_weight -= take_weight
-
-            v_info['tasks'].append({
-                'order_id': order.id,
-                'pickup': order.pickup_point,
-                'delivery': order.delivery_point,
-                'weight': take_weight,
-            })
+            v_info['tasks'].append({'order_id': order.id, 'pickup': order.pickup_point, 'delivery': order.delivery_point, 'weight': take_weight})
 
             if order.pickup_point != WAREHOUSE and order.pickup_point not in v_info['pickup_points']:
                 v_info['pickup_points'].append(order.pickup_point)
             if order.delivery_point not in v_info['delivery_points']:
                 v_info['delivery_points'].append(order.delivery_point)
-
             v_info['estimated_end'] = estimated_arrival
 
         return True
 
+    # Распределяем возвраты, потом обычные заказы
     return_orders = [o for o in orders if o.pickup_point != WAREHOUSE]
     for order in sorted(return_orders, key=lambda x: x.cargo_weight, reverse=True):
-        if not assign_order(order):
-            unassigned.append({"order_id": order.id, "reason": "Не хватает места или не успевает по времени."})
+        if not assign_order(order): unassigned.append({"order_id": order.id, "reason": "Не хватает места или не успевает по времени."})
 
     regular_orders = [o for o in orders if o.pickup_point == WAREHOUSE]
     for order in regular_orders:
-        if not assign_order(order):
-            unassigned.append({"order_id": order.id, "reason": "Не хватает места или не успевает по времени."})
+        if not assign_order(order): unassigned.append({"order_id": order.id, "reason": "Не хватает места или не успевает по времени."})
 
+    # ШАГ 3, 4, 5. Построение и оптимизация маршрутов
     routes = []
     for v_id, v_info in vehicle_state.items():
-        if not v_info['orders']:
-            continue
+        if not v_info['orders']: continue
 
         tasks = v_info.get('tasks', [])
-
+        
+        # Начальный маршрут (Ближайший сосед)
         greedy_sequence = _build_initial_sequence(tasks, points, start=WAREHOUSE)
         greedy_km = _route_distance([WAREHOUSE] + greedy_sequence + [WAREHOUSE], points)
 
+        # Оптимизация (2-opt)
         sequence, improved_km = improve_order(tasks, points, start=WAREHOUSE)
         route_stops = [WAREHOUSE] + sequence + [WAREHOUSE]
 
+        # Считаем время прибытия
         has_wh_pickup = any(t['pickup'] == WAREHOUSE for t in tasks)
         arrivals = compute_arrival_times(route_stops, points, shift_start_min, has_warehouse_pickup=has_wh_pickup)
 
+        # Проверка опозданий после оптимизации
         task_windows = {}
         for t in tasks:
             order_obj = db.session.get(Order, t['order_id'])
-            if not order_obj:
-                continue
-            try:
-                _, end_s = order_obj.time_window.replace('.', ':').split('-')
-                task_windows[t['order_id']] = time_to_minutes(end_s.strip())
-            except Exception:
-                task_windows[t['order_id']] = time_to_minutes(SHIFT_END)
+            if order_obj:
+                try:
+                    _, end_s = order_obj.time_window.replace('.', ':').split('-')
+                    task_windows[t['order_id']] = time_to_minutes(end_s.strip())
+                except Exception:
+                    task_windows[t['order_id']] = time_to_minutes(SHIFT_END)
 
-        late_orders = {
-            t['order_id'] for t in tasks
-            if t['delivery'] in arrivals and t['order_id'] in task_windows
-            and arrivals[t['delivery']] > task_windows[t['order_id']]
-        }
+        late_orders = {t['order_id'] for t in tasks if t['delivery'] in arrivals and t['order_id'] in task_windows and arrivals[t['delivery']] > task_windows[t['order_id']]}
 
+        # Если после оптимизации кто-то опоздал — убираем его
         if late_orders:
             for oid in late_orders:
                 v_info['orders'] = [o for o in v_info['orders'] if o['order_id'] != oid]
                 v_info['tasks'] = [t for t in v_info['tasks'] if t['order_id'] != oid]
                 v_info['total_weight'] = sum(o['weight'] for o in v_info['orders'])
-
-                order_obj = db.session.get(Order, oid)
-                reassigned = False
-                if order_obj:
-                    current_v_id = v_id
-                    original_state = vehicle_state.pop(current_v_id)
-                    try:
-                        if assign_order(order_obj):
-                            reassigned = True
-                    finally:
-                        vehicle_state[current_v_id] = original_state
-
-                if not reassigned:
-                    unassigned.append({
-                        "order_id": oid,
-                        "reason": "Е-03: ни одна машина не успевает к окну доставки."
-                    })
-
-            if not v_info['orders']:
-                continue
-
+                unassigned.append({"order_id": oid, "reason": "Е-03: ни одна машина не успевает к окну доставки."})
+            
+            if not v_info['orders']: continue
+            # Пересчитываем маршрут без опоздавших
             tasks = v_info['tasks']
             sequence, improved_km = improve_order(tasks, points, start=WAREHOUSE)
             route_stops = [WAREHOUSE] + sequence + [WAREHOUSE]
             has_wh_pickup = any(t['pickup'] == WAREHOUSE for t in tasks)
             arrivals = compute_arrival_times(route_stops, points, shift_start_min, has_warehouse_pickup=has_wh_pickup)
 
+        # Формируем детали маршрута для интерфейса
         load_at, unload_at = {}, {}
         for o in v_info['orders']:
             order_obj = db.session.get(Order, o['order_id'])
-            if not order_obj:
-                continue
-            load_at[order_obj.pickup_point] = load_at.get(order_obj.pickup_point, 0) + o['weight']
-            unload_at[order_obj.delivery_point] = unload_at.get(order_obj.delivery_point, 0) + o['weight']
+            if order_obj:
+                load_at[order_obj.pickup_point] = load_at.get(order_obj.pickup_point, 0) + o['weight']
+                unload_at[order_obj.delivery_point] = unload_at.get(order_obj.delivery_point, 0) + o['weight']
 
-        current_load = 0
-        route_details = []
-        total_km = 0
+        current_load, route_details, total_km = 0, [], 0
         for i in range(len(route_stops) - 1):
             p1, p2 = route_stops[i], route_stops[i + 1]
-            if p1 == p2:
-                continue
-            unload_amount = unload_at.get(p1, 0)
-            load_amount = load_at.get(p1, 0)
+            if p1 == p2: continue
+            
+            unload_amt = unload_at.get(p1, 0)
+            load_amt = load_at.get(p1, 0)
+            
             if p1 == WAREHOUSE:
                 current_load = load_at.get(WAREHOUSE, 0)
             else:
-                current_load = max(0, current_load - unload_amount + load_amount)
+                current_load = max(0, current_load - unload_amt + load_amt)
+                
             if p1 in points and p2 in points:
                 dist = calculate_distance(points[p1], points[p2])
                 total_km += dist
                 route_details.append({
-                    "from": p1,
-                    "to": p2,
-                    "distance": dist,
-                    "weight": current_load,
-                    "load_amount": load_amount,
-                    "unload_amount": unload_amount,
+                    "from": p1, "to": p2, "distance": dist,
+                    "weight": current_load, "load_amount": load_amt, "unload_amount": unload_amt
                 })
 
         final_arrival = arrivals.get(WAREHOUSE, shift_start_min)
-
         routes.append({
-            "vehicle_name": v_info['name'],
-            "vehicle_id": v_id,
-            "license_plate": v_info['license_plate'],
-            "route_details": route_details,
-            "total_km": total_km,
-            "total_km_greedy": greedy_km,
-            "total_km_improved": improved_km,
+            "vehicle_name": v_info['name'], "vehicle_id": v_id, "license_plate": v_info['license_plate'],
+            "route_details": route_details, "total_km": total_km,
+            "total_km_greedy": greedy_km, "total_km_improved": improved_km,
             "arrival_time": minutes_to_time(final_arrival),
-            "_stops": route_stops,
+            "_stops": route_stops
         })
 
     return routes, unassigned
-
 # ==========================================
 # 5. HTTP-РОУТЫ: СТРАНИЦЫ
 # ==========================================
